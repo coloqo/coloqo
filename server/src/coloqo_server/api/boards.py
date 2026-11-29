@@ -106,6 +106,9 @@ class Card(TaskOut):
     Attributes:
         column: The index of the column it stands in.
         promise: The nearest promise above it.
+        parent_title: Its parent task's title, for the ghost of a parent who stands in another
+            column or is not on the board (decision 0038); ``None`` when the parent is a
+            promise or absent.
         move: Whose move it is: ``assistant``, ``human`` (its human), ``person`` (another
             person of the Team), ``external``; ``None`` when nothing tells (decision 0033).
         move_who: Who: the Assistant's name, a pseudonym, or what is awaited.
@@ -114,6 +117,7 @@ class Card(TaskOut):
 
     column: int
     promise: Promise | None
+    parent_title: str | None = None
     move: Literal["assistant", "human", "person", "external"] | None
     move_who: str | None
     move_since: datetime | None
@@ -492,12 +496,16 @@ async def read_board(
         if column is None:
             continue
         above = promise_of(task, by_id)
+        parent = by_id.get(task.parent_id or 0)
         move = whose.get(task.id)
         cards.append(
             Card(
                 **outs[task.number].model_dump(),
                 column=column,
                 promise=Promise(number=above.number, title=above.title) if above else None,
+                parent_title=(
+                    parent.title if parent is not None and parent.type == TaskType.Task else None
+                ),
                 move=move[0] if move else None,  # type: ignore[arg-type]
                 move_who=move[1] if move else None,
                 move_since=move[2] if move else None,

@@ -77,7 +77,7 @@ export function CardHeader({ title, children }: { title: ReactNode; children?: R
   )
 }
 
-type BadgeTone = 'stone' | 'amber' | 'green' | 'blue' | 'red'
+type BadgeTone = 'stone' | 'amber' | 'green' | 'blue' | 'red' | 'violet' | 'maroon'
 
 export function Badge({ tone = 'stone', className, ...props }: ComponentProps<'span'> & { tone?: BadgeTone }) {
   return (
@@ -89,6 +89,8 @@ export function Badge({ tone = 'stone', className, ...props }: ComponentProps<'s
         tone === 'green' && 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300',
         tone === 'blue' && 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300',
         tone === 'red' && 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300',
+        tone === 'violet' && 'bg-violet-100 text-violet-800 dark:bg-violet-950 dark:text-violet-300',
+        tone === 'maroon' && 'bg-rose-100 text-rose-900 dark:bg-rose-950 dark:text-rose-300',
         className,
       )}
       {...props}

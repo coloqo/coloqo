@@ -278,6 +278,28 @@ def test_the_board_filters_by_area_person_and_promise(setup: Setup, alice: Plugi
     assert cards[sub]["promise"] == {"number": promise, "title": "Invoices"}
 
 
+def test_a_subtasks_card_carries_its_parents_title(setup: Setup, alice: Plugin) -> None:
+    """The ghost of a parent reads its title from the card, even when the parent is filtered
+    out; a promise parent gives no title (decision 0038).
+
+    Args:
+        setup: The Team.
+        alice: Alice's Assistant.
+    """
+    promise = _plan(setup, "Invoices", type="promise")
+    inside = _plan(setup, "API", parent=promise, assignee="bob")
+    sub = _plan(setup, "Schema", parent=inside, assignee="alice")
+
+    cards = {c["number"]: c for c in _board(setup)["cards"]}
+    filtered = {c["number"]: c for c in _board(setup, assignee="alice")["cards"]}
+
+    assert cards[sub]["parent_title"] == "API"
+    assert cards[inside]["parent_title"] is None
+    assert inside not in filtered
+    assert filtered[sub]["parent"] == inside
+    assert filtered[sub]["parent_title"] == "API"
+
+
 def test_a_card_tells_whose_move_it_is(setup: Setup, alice: Plugin) -> None:
     """A question to another person makes the move theirs until they answer; then the holding
     session's last interval tells (decision 0033).
