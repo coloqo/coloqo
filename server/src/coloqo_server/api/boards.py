@@ -498,14 +498,17 @@ async def read_board(
         above = promise_of(task, by_id)
         parent = by_id.get(task.parent_id or 0)
         move = whose.get(task.id)
+        fields = outs[task.number].model_dump()
+        # The task view carries any parent's title; the board's ghost shows a task parent's
+        # only (0038), so the board keeps its own meaning for the field.
+        fields["parent_title"] = (
+            parent.title if parent is not None and parent.type == TaskType.Task else None
+        )
         cards.append(
             Card(
-                **outs[task.number].model_dump(),
+                **fields,
                 column=column,
                 promise=Promise(number=above.number, title=above.title) if above else None,
-                parent_title=(
-                    parent.title if parent is not None and parent.type == TaskType.Task else None
-                ),
                 move=move[0] if move else None,  # type: ignore[arg-type]
                 move_who=move[1] if move else None,
                 move_since=move[2] if move else None,

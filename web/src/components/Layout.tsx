@@ -131,16 +131,23 @@ export function Page({
   title,
   aside,
   wide,
+  flush,
   children,
 }: {
   title?: ReactNode
   aside?: ReactNode
   /** Use the screen's width, for the board's columns. */
   wide?: boolean
+  /** No bottom padding: the page's sticky bar rests at the screen's bottom edge. */
+  flush?: boolean
   children: ReactNode
 }) {
   return (
-    <main className={`mx-auto px-4 pt-6 pb-24 sm:px-6 ${wide ? 'max-w-screen-2xl' : 'max-w-6xl'}`}>
+    <main
+      className={`mx-auto flex w-full flex-1 flex-col px-4 pt-6 sm:px-6 ${flush ? 'pb-0' : 'pb-24'} ${
+        wide ? 'max-w-screen-2xl' : 'max-w-6xl'
+      }`}
+    >
       {(title || aside) && (
         <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
           {title && <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>}

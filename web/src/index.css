@@ -69,6 +69,34 @@
   }
 }
 
+/* @mentions in a Message: a known person amber, an unknown nick gray (decision 0040). */
+@layer components {
+  .md .mention {
+    @apply font-medium text-amber-700 dark:text-amber-400;
+  }
+  .md .mention-unknown {
+    @apply text-stone-400 dark:text-stone-500;
+  }
+}
+
+/* The board column a task's stage badge points to lights up for a moment on arrival. */
+@keyframes board-land {
+  from {
+    box-shadow: 0 0 0 2px rgb(245 158 11 / 0.9);
+  }
+  to {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+.board-land {
+  animation: board-land 2s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-land {
+    animation-duration: 0.01s;
+  }
+}
+
 /* The Message a reply points to lights up for a moment when the quote is clicked. */
 @keyframes reply-flash {
   from {
@@ -130,6 +158,12 @@
   }
   .md-editor .cm-md-bullet {
     @apply mr-0.5 text-stone-500;
+  }
+  .md-editor .cm-md-task {
+    @apply mr-1 cursor-pointer align-middle;
+  }
+  .md-editor .cm-md-table {
+    @apply cursor-pointer py-1;
   }
   .md-editor .cm-placeholder {
     @apply text-stone-400 dark:text-stone-500;

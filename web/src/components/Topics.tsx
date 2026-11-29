@@ -13,7 +13,11 @@ export function RoleBadge({ role }: { role: Schemas['Role'] }) {
 
 export function StatusBadge({ status }: { status: Schemas['TopicStatus'] }) {
   const { t } = useTranslation()
-  return <Badge tone={status === 'open' ? 'green' : 'stone'}>{t(`topic.status.${status}`)}</Badge>
+  return (
+    <Badge tone={status === 'open' ? 'green' : 'stone'} title={t(`topic.hint.status.${status}`)}>
+      {t(`topic.status.${status}`)}
+    </Badge>
+  )
 }
 
 /** One Topic in a list: reference, question, where it is and whether it waits for me. */

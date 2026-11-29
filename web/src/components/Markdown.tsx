@@ -20,10 +20,51 @@ const components: Components = {
     ),
 }
 
-export function Markdown({ text }: { text: string }) {
+type MdNode = { type: string; value?: string; children?: MdNode[]; data?: Record<string, unknown> }
+
+const MENTION = /^@[A-Za-zА-Яа-яЁё0-9_-]+$/
+
+/** Splits text nodes so @mentions read as colored spans: known amber, unknown gray (0040). */
+function remarkMentions(names: Set<string>) {
+  return () => (tree: MdNode) => {
+    const walk = (node: MdNode) => {
+      if (!node.children) return
+      const out: MdNode[] = []
+      for (const child of node.children) {
+        if (child.type === 'text' && child.value) {
+          for (const part of child.value.split(/(@[A-Za-zА-Яа-яЁё0-9_-]+)/g)) {
+            if (MENTION.test(part)) {
+              out.push({
+                type: 'emphasis',
+                data: {
+                  hName: 'span',
+                  hProperties: { className: names.has(part.slice(1).toLowerCase()) ? 'mention' : 'mention-unknown' },
+                },
+                children: [{ type: 'text', value: part }],
+              })
+            } else if (part) {
+              out.push({ type: 'text', value: part })
+            }
+          }
+        } else {
+          walk(child)
+          out.push(child)
+        }
+      }
+      node.children = out
+    }
+    walk(tree)
+  }
+}
+
+export function Markdown({ text, mentionNames }: { text: string; mentionNames?: Set<string> }) {
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} skipHtml>
+      <ReactMarkdown
+        remarkPlugins={mentionNames ? [remarkGfm, remarkMentions(mentionNames)] : [remarkGfm]}
+        components={components}
+        skipHtml
+      >
         {text}
       </ReactMarkdown>
     </div>

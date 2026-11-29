@@ -102,7 +102,9 @@ class TaskOut(BaseModel):
         waiting: What it waits for, while it waits.
         outcome: How it ended.
         parent: The number of the task or promise it belongs to.
+        parent_title: Its title, so a reader knows what it is without opening it.
         source: The number of the task within which it was created.
+        source_title: Its title, so a reader knows what it is without opening it.
         delivery: The task's meaning in the business's language (decision 0036).
         works_for: The number of the task whose delivery this one works for.
         working_for_it: The numbers of the tasks that work for this one's delivery.
@@ -137,7 +139,9 @@ class TaskOut(BaseModel):
     waiting: str | None
     outcome: str
     parent: int | None
+    parent_title: str | None = None
     source: int | None
+    source_title: str | None = None
     delivery: str = ""
     works_for: int | None = None
     working_for_it: list[int] = Field(default_factory=list)
@@ -429,11 +433,13 @@ async def task_outs(db: AsyncSession, tasks: list[Task]) -> list[TaskOut]:
         | {x.works_for_id for x in tasks}
     ) - {None}
     numbers: dict[int, int] = {}
+    titles: dict[int, str] = {}
     tasks_above: set[int] = set()
-    for task_id, number, type_ in await db.execute(
-        select(Task.id, Task.number, Task.type).where(Task.id.in_(related))
+    for task_id, number, type_, title in await db.execute(
+        select(Task.id, Task.number, Task.type, Task.title).where(Task.id.in_(related))
     ):
         numbers[task_id] = number
+        titles[task_id] = title
         if type_ == TaskType.Task:
             tasks_above.add(task_id)
     links: dict[int, list[LinkOut]] = {}
@@ -489,7 +495,9 @@ async def task_outs(db: AsyncSession, tasks: list[Task]) -> list[TaskOut]:
                 waiting=task.waiting,
                 outcome=task.outcome,
                 parent=numbers.get(task.parent_id) if task.parent_id else None,
+                parent_title=titles.get(task.parent_id) if task.parent_id else None,
                 source=numbers.get(task.source_id) if task.source_id else None,
+                source_title=titles.get(task.source_id) if task.source_id else None,
                 delivery=task.delivery,
                 works_for=numbers.get(task.works_for_id) if task.works_for_id else None,
                 subtask=task.parent_id in tasks_above,

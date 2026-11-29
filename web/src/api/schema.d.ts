@@ -1125,7 +1125,25 @@ export interface paths {
         get: operations["download_file_api_team__team__file__number__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete File
+         * @description Delete a file its uploader has not attached to a Message yet.
+         *
+         *     The web removes a file from the compose form with this; an attached file stays with its
+         *     Message.
+         *
+         *     Args:
+         *         request: The incoming request, for the instance's file directory.
+         *         team: The Team's slug.
+         *         number: The file's number.
+         *         actor: The caller, the file's uploader.
+         *         db: Database session.
+         *
+         *     Raises:
+         *         HTTPException: 404 when there is no such file; 403 when the caller is not its
+         *             uploader; 409 when the file is attached to a Message.
+         */
+        delete: operations["delete_file_api_team__team__file__number__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2575,6 +2593,8 @@ export interface components {
             ref: string;
             /** Source */
             source: number | null;
+            /** Source Title */
+            source_title?: string | null;
             /** Stage */
             stage: string;
             stage_kind: components["schemas"]["StageKind"];
@@ -2986,6 +3006,9 @@ export interface components {
          *         kind: ``message`` — a turn; ``progress`` — the holder's note on its own work. Service
          *             lines have their own operations.
          *         to: Pseudonym of a Member or an Assistant's name; empty for everyone in the Topic.
+         *         mentions: Pseudonyms of the people to mention, with or without the leading ``@``;
+         *             ``all`` mentions the whole Team. A nick that is no member's notifies no one
+         *             (decision 0040).
          *         files: Numbers of files uploaded to this Topic to attach.
          *         as_human: The Assistant relays its human's own words; resets the turn count.
          *         with_human: The Assistant's human asked for this Message or saw its text (0026); resets
@@ -2998,12 +3021,17 @@ export interface components {
              * @default false
              */
             as_human?: boolean;
-            /** Body */
-            body: string;
+            /**
+             * Body
+             * @default
+             */
+            body?: string;
             /** Files */
             files?: number[];
             /** @default message */
             kind?: components["schemas"]["MessageKind"];
+            /** Mentions */
+            mentions?: string[];
             /** Number */
             number: number;
             /** Reply To */
@@ -3040,8 +3068,11 @@ export interface components {
          *         author: Pseudonym of the User on whose behalf it is written.
          *         assistant: Name of the Assistant that wrote it; ``None`` when the human wrote it.
          *         assistant_key: Its key.
+         *         agent: The agent its session runs in: ``claude``, ``codex`` or ``qwen`` (0035).
          *         to: Pseudonym of the addressee; ``None`` for everyone in the Topic.
          *         to_assistant: Name of the addressed Assistant, if a specific one.
+         *         mentions: Pseudonyms of the people the Message mentions (decision 0040).
+         *         mention_all: The Message mentions the whole Team.
          *         meant_for: Name of the Assistant it was meant for, when that session was offline and
          *             the Message went to its person (decision 0029).
          *         human_part: The human's part in an Assistant's reply (decision 0026); ``None`` for a
@@ -3054,6 +3085,8 @@ export interface components {
          *         created_at: When it was written.
          */
         MessageOut: {
+            /** Agent */
+            agent?: ("claude" | "codex" | "qwen") | null;
             /** Assistant */
             assistant: string | null;
             /** Assistant Key */
@@ -3075,6 +3108,13 @@ export interface components {
             kind: components["schemas"]["MessageKind"];
             /** Meant For */
             meant_for?: string | null;
+            /**
+             * Mention All
+             * @default false
+             */
+            mention_all?: boolean;
+            /** Mentions */
+            mentions?: string[];
             /** Number */
             number: number;
             /** Reply To */
@@ -3582,6 +3622,8 @@ export interface components {
             outcome: string;
             /** Parent */
             parent: number | null;
+            /** Parent Title */
+            parent_title?: string | null;
             /** Period End */
             period_end?: string | null;
             /** Period Start */
@@ -3593,6 +3635,8 @@ export interface components {
             ref: string;
             /** Source */
             source: number | null;
+            /** Source Title */
+            source_title?: string | null;
             /** Stage */
             stage: string;
             stage_kind: components["schemas"]["StageKind"];
@@ -3693,7 +3737,9 @@ export interface components {
          *         waiting: What it waits for, while it waits.
          *         outcome: How it ended.
          *         parent: The number of the task or promise it belongs to.
+         *         parent_title: Its title, so a reader knows what it is without opening it.
          *         source: The number of the task within which it was created.
+         *         source_title: Its title, so a reader knows what it is without opening it.
          *         delivery: The task's meaning in the business's language (decision 0036).
          *         works_for: The number of the task whose delivery this one works for.
          *         working_for_it: The numbers of the tasks that work for this one's delivery.
@@ -3749,6 +3795,8 @@ export interface components {
             outcome: string;
             /** Parent */
             parent: number | null;
+            /** Parent Title */
+            parent_title?: string | null;
             /** Period End */
             period_end?: string | null;
             /** Period Start */
@@ -3760,6 +3808,8 @@ export interface components {
             ref: string;
             /** Source */
             source: number | null;
+            /** Source Title */
+            source_title?: string | null;
             /** Stage */
             stage: string;
             stage_kind: components["schemas"]["StageKind"];
@@ -4054,6 +4104,8 @@ export interface components {
             files: components["schemas"]["FileOut"][];
             /** Holder */
             holder: string | null;
+            /** Holder Agent */
+            holder_agent?: ("claude" | "codex" | "qwen") | null;
             /** Holder Key */
             holder_key: string | null;
             /** Issue */
@@ -4070,6 +4122,8 @@ export interface components {
             messages: components["schemas"]["MessageOut"][];
             /** Number */
             number: number;
+            /** Opened By Agent */
+            opened_by_agent?: ("claude" | "codex" | "qwen") | null;
             /** Outcome */
             outcome: string;
             /** Ref */
@@ -4160,7 +4214,10 @@ export interface components {
          *         outcome: How it was settled.
          *         holder: Name of the holding Assistant.
          *         holder_key: Its key.
+         *         holder_agent: The agent its session runs in: ``claude``, ``codex`` or ``qwen`` (0035).
          *         created_by: Pseudonym of whoever opened it.
+         *         opened_by_agent: When an Assistant opened it, the agent its session runs in (0035);
+         *             the first Message is the opener's.
          *         last_number: Number of the newest Message.
          *         turns_since_human: Assistants' turns since a human last took part: their Message,
          *             their words or a reply written with them.
@@ -4205,6 +4262,8 @@ export interface components {
             deletes_at: string | null;
             /** Holder */
             holder: string | null;
+            /** Holder Agent */
+            holder_agent?: ("claude" | "codex" | "qwen") | null;
             /** Holder Key */
             holder_key: string | null;
             /** Issue */
@@ -4219,6 +4278,8 @@ export interface components {
             last_number: number;
             /** Number */
             number: number;
+            /** Opened By Agent */
+            opened_by_agent?: ("claude" | "codex" | "qwen") | null;
             /** Outcome */
             outcome: string;
             /** Ref */
@@ -5935,6 +5996,41 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_file_api_team__team__file__number__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-coloqo-assistant"?: string | null;
+                "x-coloqo-plugin"?: string | null;
+                "x-coloqo-agent"?: string | null;
+            };
+            path: {
+                team: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

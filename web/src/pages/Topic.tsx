@@ -8,6 +8,7 @@ import {
   api,
   areaPath,
   call,
+  boardPath,
   downloadUrl,
   fileUrl,
   markRead,
@@ -24,8 +25,9 @@ import {
   type TopicDetail,
 } from '../api/client'
 import { useTask, useTeam } from '../api/queries'
-import { AddresseeSelect } from '../components/AddresseeSelect'
-import { AuthorAvatar } from '../components/Avatar'
+import { isKnown, matches, mentioned, MENTION_SPLIT, tokenAt } from '../lib/mentions'
+import { AgentIcon } from '../components/AgentIcon'
+import { AssistantIcon, AuthorAvatar, PersonAvatar } from '../components/Avatar'
 import { Bell } from '../components/Bell'
 import { Page } from '../components/Layout'
 import { Markdown } from '../components/Markdown'
@@ -34,7 +36,7 @@ import { Delivery, Description, TaskPanel, TimelineLine } from '../components/Ta
 import { StatusBadge } from '../components/Topics'
 import { Badge, Button, Card, CardHeader, ErrorNote, Field, Loading, Notice, Textarea } from '../components/ui'
 import { MessageImages } from '../components/Images'
-import { absoluteTime, errorText, fileSize, issueLink } from '../lib/format'
+import { absoluteTime, errorText, fileSize } from '../lib/format'
 import { ownLine } from '../lib/timeline'
 
 /** Whether the page is in front of the person, so that reading can be recorded. */
@@ -213,6 +215,8 @@ function MessageItem({
   const lang = i18n.resolvedLanguage ?? 'ru'
   const mine = message.author === me.pseudonym
   const toMe = message.to !== null && message.to === me.pseudonym
+  const mentionNames = new Set((message.mentions ?? []).map((nick) => nick.toLowerCase()))
+  if (message.mention_all) mentionNames.add('all')
   const addressee = message.to_assistant ?? message.to
   const progress = message.kind === 'progress'
   const images = message.files.filter((file) => file.preview)
@@ -244,6 +248,9 @@ function MessageItem({
       >
         {!grouped && (
           <div className="mb-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm not-italic">
+            {message.assistant && message.agent && (
+              <AgentIcon agent={message.agent} className="size-4 self-center" decorative />
+            )}
             <span className="font-semibold text-stone-900 dark:text-stone-100">{name}</span>
             <HumanPart message={message} />
             {addressee && (
@@ -278,7 +285,7 @@ function MessageItem({
           </div>
         )}
         <div className={progress ? 'text-sm' : undefined}>
-          <Markdown text={message.body} />
+          <Markdown text={message.body} mentionNames={mentionNames} />
         </div>
         {images.length > 0 && <MessageImages images={images} team={team} />}
         {others.length > 0 && (
@@ -366,14 +373,10 @@ function NewDivider() {
 
 function Compose({
   topic,
-  to,
-  setTo,
   replying,
   setReplying,
 }: {
   topic: TopicDetail
-  to: string
-  setTo: (value: string) => void
   replying: Message | null
   setReplying: (message: Message | null) => void
 }) {
@@ -381,6 +384,36 @@ function Compose({
   const queryClient = useQueryClient()
   const team = useTeam(topic.team)
   const [body, setBody] = useDraft(topic.team, topic.kind ?? 'free', topic.number)
+  const people = (team.data?.members ?? []).map((member) => member.pseudonym ?? '').filter(Boolean)
+  const known = new Set([...people.map((person) => person.toLowerCase()), 'all'])
+  const [menu, setMenu] = useState<{ start: number; items: string[]; active: number } | null>(null)
+  const [dropping, setDropping] = useState(false)
+  const dragDepth = useRef(0)
+  const box = useRef<HTMLTextAreaElement>(null)
+  const backdrop = useRef<HTMLDivElement>(null)
+
+  /** The @menu follows the caret: the token it stands in, narrowed by what is typed (0040). */
+  const trackMenu = (text: string, caret: number) => {
+    const token = tokenAt(text, caret)
+    if (!token) {
+      setMenu(null)
+      return
+    }
+    const items = [...people, 'all'].filter((name) => matches(token.query, name)).slice(0, 8)
+    setMenu(items.length > 0 ? { start: token.start, items, active: 0 } : null)
+  }
+  const pick = (name: string) => {
+    if (!menu) return
+    const caret = box.current?.selectionStart ?? body.length
+    const next = `${body.slice(0, menu.start)}@${name} ${body.slice(caret)}`
+    const at = menu.start + name.length + 2
+    setBody(next)
+    setMenu(null)
+    requestAnimationFrame(() => {
+      box.current?.focus()
+      box.current?.setSelectionRange(at, at)
+    })
+  }
   const [attached, setAttached] = useState<FileInfo[]>([])
   const [uploading, setUploading] = useState(0)
   const [uploadError, setUploadError] = useState<unknown>(null)
@@ -399,7 +432,7 @@ function Compose({
         postMessage(topic.kind ?? 'free', topic.team, topic.number, {
           number: topic.last_number + 1,
           body,
-          to: to || null,
+          mentions: mentioned(body),
           files: attached.map((file) => file.number),
           reply_to: replying?.number ?? null,
         }),
@@ -408,7 +441,7 @@ function Compose({
       setBody('')
       setAttached([])
       setConflict(false)
-      setTo('')
+      setMenu(null)
       setReplying(null)
       refresh()
     },
@@ -440,20 +473,59 @@ function Compose({
   const busy = send.isPending || uploading > 0
   const sendError = send.error && !(send.error instanceof ApiError && send.error.code === 'number_taken') ? send.error : null
 
+  // The input grows with the text up to a cap, like a messenger's bar.
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+  }, [body])
+  const canSend = (body.trim() !== '' || attached.length > 0) && !busy
+
   return (
-    <Card id="compose">
-      <CardHeader title={t('compose.title')} />
+    <div id="compose" className="sticky bottom-0 z-20 -mt-5">
       <form
-        className="flex flex-col gap-3 p-4"
+        className="relative border border-t-0 border-stone-200 bg-white dark:border-stone-700 dark:bg-stone-900"
         onSubmit={(event) => {
           event.preventDefault()
-          if (body.trim() && !busy) send.mutate()
+          if (canSend) send.mutate()
+        }}
+        onDragEnter={(event) => {
+          event.preventDefault()
+          dragDepth.current += 1
+          if (event.dataTransfer.types.includes('Files')) setDropping(true)
+        }}
+        onDragOver={(event) => event.preventDefault()}
+        onDragLeave={(event) => {
+          event.preventDefault()
+          dragDepth.current -= 1
+          if (dragDepth.current <= 0) {
+            dragDepth.current = 0
+            setDropping(false)
+          }
+        }}
+        onDrop={(event) => {
+          event.preventDefault()
+          dragDepth.current = 0
+          setDropping(false)
+          if (event.dataTransfer.files.length) void upload(event.dataTransfer.files)
         }}
       >
-        {conflict && <Notice>{t('compose.numberTaken')}</Notice>}
-        {topic.status === 'closed' && <Notice>{t('compose.reopens')}</Notice>}
+        {dropping && (
+          <div className="pointer-events-none absolute inset-1 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-amber-500 bg-amber-50/90 text-sm font-medium text-amber-800 dark:bg-amber-950/80 dark:text-amber-200">
+            {t('compose.dropHint')}
+          </div>
+        )}
+        {(conflict || topic.status === 'closed' || uploadError || sendError) && (
+          <div className="flex flex-col gap-1 px-3 pt-2">
+            {conflict && <Notice>{t('compose.numberTaken')}</Notice>}
+            {topic.status === 'closed' && <Notice>{t('compose.reopens')}</Notice>}
+            <ErrorNote>{uploadError ? errorText(uploadError, t) : null}</ErrorNote>
+            <ErrorNote>{sendError && errorText(sendError, t)}</ErrorNote>
+          </div>
+        )}
         {replying && (
-          <div className="-mb-1 flex items-center gap-2">
+          <div className="flex items-center gap-2 px-3 pt-2">
             <span className="shrink-0 text-stone-500 dark:text-stone-400"><ReplyArrow /></span>
             <div className="min-w-0 flex-1">
               <Quote message={replying} number={replying.number} onClick={() => jumpTo(replying.number)} />
@@ -468,24 +540,8 @@ function Compose({
             </button>
           </div>
         )}
-        <Textarea
-          id="compose-body"
-          value={body}
-          onChange={(event) => setBody(event.target.value)}
-          rows={5}
-          maxLength={50000}
-          placeholder={t('compose.placeholder')}
-          aria-label={t('compose.title')}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-              event.preventDefault()
-              if (body.trim() && !busy) send.mutate()
-            }
-          }}
-        />
-        <p className="-mt-1 text-xs text-stone-500 dark:text-stone-400">{t('compose.markdownHint')}</p>
         {attached.length > 0 && (
-          <ul className="flex flex-wrap gap-2">
+          <ul className="flex flex-wrap gap-2 px-3 pt-2">
             {attached.map((file) => (
               <li
                 key={file.number}
@@ -496,7 +552,15 @@ function Compose({
                 <button
                   type="button"
                   className="rounded px-1.5 text-stone-500 hover:bg-stone-200 hover:text-stone-900 dark:hover:bg-stone-700 dark:hover:text-stone-100"
-                  onClick={() => setAttached((list) => list.filter((item) => item.number !== file.number))}
+                  onClick={() => {
+                    setAttached((list) => list.filter((item) => item.number !== file.number))
+                    // Removing the chip deletes the upload itself; an attached file stays (0040).
+                    void call(
+                      api.DELETE('/api/team/{team}/file/{number}', {
+                        params: { path: { team: topic.team, number: file.number } },
+                      }),
+                    ).catch(setUploadError)
+                  }}
                   aria-label={t('compose.detach', { name: file.name })}
                 >
                   ×
@@ -505,14 +569,7 @@ function Compose({
             ))}
           </ul>
         )}
-        <ErrorNote>{uploadError ? errorText(uploadError, t) : null}</ErrorNote>
-        <ErrorNote>{sendError && errorText(sendError, t)}</ErrorNote>
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="min-w-48 flex-1">
-            <Field label={t('topic.addressee')}>
-              <AddresseeSelect members={team.data?.members ?? []} value={to} onChange={setTo} />
-            </Field>
-          </div>
+        <div className="flex items-end gap-1 px-2 py-1.5">
           <input
             ref={fileInput}
             type="file"
@@ -523,15 +580,137 @@ function Compose({
               event.target.value = ''
             }}
           />
-          <Button onClick={() => fileInput.current?.click()} disabled={uploading > 0}>
-            {uploading > 0 ? t('compose.uploading') : t('compose.attach')}
-          </Button>
-          <Button type="submit" variant="primary" disabled={busy || !body.trim()}>
-            {t('compose.send')}
-          </Button>
+          <button
+            type="button"
+            onClick={() => fileInput.current?.click()}
+            disabled={uploading > 0}
+            title={uploading > 0 ? t('compose.uploading') : t('compose.attach')}
+            aria-label={t('compose.attach')}
+            className="shrink-0 rounded-md p-2 text-stone-500 hover:bg-stone-100 hover:text-stone-800 disabled:opacity-50 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100"
+          >
+            <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+            </svg>
+          </button>
+          <div className="relative min-w-0 flex-1">
+          {/* The backdrop paints @mentions under the transparent text: known amber, unknown gray. */}
+          <div
+            ref={backdrop}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 overflow-hidden px-1 py-1.5 text-base leading-relaxed text-stone-900 whitespace-pre-wrap break-words sm:text-sm dark:text-stone-100"
+          >
+            {body.split(MENTION_SPLIT).map((part, index) =>
+              part.startsWith('@') && part.length > 1 ? (
+                <span
+                  key={index}
+                  className={
+                    isKnown(part, known)
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-stone-400 dark:text-stone-500'
+                  }
+                >
+                  {part}
+                </span>
+              ) : (
+                <span key={index}>{part}</span>
+              ),
+            )}
+            {'\u200b'}
+          </div>
+          <textarea
+            id="compose-body"
+            ref={box}
+            value={body}
+            onChange={(event) => {
+              setBody(event.target.value)
+              trackMenu(event.target.value, event.target.selectionStart)
+            }}
+            onClick={(event) => trackMenu(body, event.currentTarget.selectionStart)}
+            onScroll={(event) => {
+              if (backdrop.current) {
+                backdrop.current.scrollTop = event.currentTarget.scrollTop
+                backdrop.current.scrollLeft = event.currentTarget.scrollLeft
+              }
+            }}
+            rows={1}
+            maxLength={50000}
+            placeholder={t('compose.placeholder')}
+            aria-label={t('compose.title')}
+            title={t('compose.markdownHint')}
+            style={{ color: 'transparent' }}
+            className="relative block max-h-40 w-full resize-none overflow-y-auto bg-transparent px-1 py-1.5 text-base leading-relaxed caret-stone-900 placeholder:text-stone-400 selection:bg-amber-200/60 focus:outline-none sm:text-sm dark:caret-stone-100 dark:placeholder:text-stone-500"
+            onKeyDown={(event) => {
+              if (menu) {
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault()
+                  setMenu({ ...menu, active: (menu.active + 1) % menu.items.length })
+                  return
+                }
+                if (event.key === 'ArrowUp') {
+                  event.preventDefault()
+                  setMenu({ ...menu, active: (menu.active - 1 + menu.items.length) % menu.items.length })
+                  return
+                }
+                if (event.key === 'Enter' || event.key === 'Tab') {
+                  event.preventDefault()
+                  pick(menu.items[menu.active])
+                  return
+                }
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  setMenu(null)
+                  return
+                }
+              }
+              // Telegram-style: Enter sends; Shift+Enter or Ctrl+Enter makes a new line.
+              if (
+                event.key === 'Enter' &&
+                !event.shiftKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault()
+                if (canSend) send.mutate()
+              }
+            }}
+          />
+          {menu && (
+            <ul className="absolute right-0 bottom-full left-0 z-10 mb-1 overflow-hidden rounded-md border border-stone-200 bg-white shadow-md dark:border-stone-700 dark:bg-stone-900">
+              {menu.items.map((name, index) => (
+                <li key={name}>
+                  <button
+                    type="button"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => pick(name)}
+                    className={`block w-full px-3 py-1.5 text-left text-sm ${
+                      index === menu.active
+                        ? 'bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-100'
+                        : 'text-stone-700 dark:text-stone-200'
+                    }`}
+                  >
+                    {name === 'all' ? t('compose.mentionAll') : `@${name}`}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          </div>
+          <button
+            type="submit"
+            disabled={!canSend}
+            title={t('compose.send')}
+            aria-label={t('compose.send')}
+            className="shrink-0 rounded-md p-2 text-amber-600 hover:bg-amber-50 disabled:text-stone-300 dark:text-amber-400 dark:hover:bg-amber-950/40 dark:disabled:text-stone-600"
+          >
+            <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
+          </button>
         </div>
       </form>
-    </Card>
+    </div>
   )
 }
 
@@ -606,12 +785,22 @@ function Settle({ topic }: { topic: TopicDetail }) {
   )
 }
 
-function Files({ files, team, onJump }: { files: FileInfo[]; team: string; onJump: (number: number) => void }) {
+function Files({
+  files,
+  team,
+  onJump,
+  bare = false,
+}: {
+  files: FileInfo[]
+  team: string
+  onJump: (number: number) => void
+  bare?: boolean
+}) {
   const { t } = useTranslation()
-  if (files.length === 0) return null
-  return (
-    <Card>
-      <CardHeader title={t('files.title')} />
+  if (files.length === 0) {
+    return bare ? <p className="px-4 py-3 text-sm text-stone-500 dark:text-stone-400">{t('files.empty')}</p> : null
+  }
+  const list = (
       <ul className="divide-y divide-stone-200 dark:divide-stone-800">
         {files.map((file) => (
           <li key={file.number} className="flex flex-col gap-1 px-4 py-2.5">
@@ -637,71 +826,52 @@ function Files({ files, team, onJump }: { files: FileInfo[]; team: string; onJum
           </li>
         ))}
       </ul>
+  )
+  if (bare) return list
+  return (
+    <Card>
+      <CardHeader title={t('files.title')} />
+      {list}
     </Card>
   )
 }
 
-function TopicHeader({ topic }: { topic: TopicDetail }) {
+function TopicHeader({ topic, avatars }: { topic: TopicDetail; avatars?: Map<string, string | null | undefined> }) {
   const { t, i18n } = useTranslation()
-  const link = topic.issue ? issueLink(topic.issue) : null
   const waiting = topic.status === 'open' && topic.turns_since_human >= topic.turn_limit
   return (
     <div className="mb-5 flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-stone-500 dark:text-stone-400">
-        <span className="font-mono">{topic.ref}</span>
-        <Link to={areaPath(topic.team, topic.area)} className="hover:underline">
-          {topic.area_name}
-        </Link>
-        <StatusBadge status={topic.status} />
-        {topic.stage && <Badge tone="stone">{topic.stage}</Badge>}
+        <span className="font-mono" title={t('topic.hint.ref')}>{topic.ref}</span>
+        <span className="inline-flex items-center gap-1.5">
+          <span>{t('topic.areaLabel')}:</span>
+          <Link
+            to={areaPath(topic.team, topic.area)}
+            className="inline-flex transition hover:opacity-75"
+            title={t('topic.hint.area')}
+          >
+            <Badge tone={topic.status === 'closed' ? 'stone' : 'amber'}>{topic.area_name}</Badge>
+          </Link>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span>{t('topic.statusLabel')}:</span>
+          <StatusBadge status={topic.status} />
+        </span>
+        {topic.stage && (
+          <span className="inline-flex items-center gap-1.5">
+            <span>{t('task.stage')}:</span>
+            <Link
+              to={`${boardPath(topic.team)}?area=${encodeURIComponent(topic.area)}&stage=${encodeURIComponent(topic.stage)}`}
+              className="inline-flex transition hover:opacity-75"
+              title={t('topic.hint.stage')}
+            >
+              <Badge tone={topic.status === 'closed' ? 'stone' : 'amber'}>{topic.stage}</Badge>
+            </Link>
+          </span>
+        )}
       </div>
       <h1 className="text-2xl font-semibold tracking-tight break-words">{topic.title}</h1>
-      <dl className="flex flex-wrap gap-x-6 gap-y-1.5 text-sm">
-        {topic.kind === 'task' && (
-          <div className="flex gap-1.5">
-            <dt className="text-stone-500 dark:text-stone-400">{t('topic.assignee')}:</dt>
-            <dd>{topic.assignee ?? t('topic.noAssignee')}</dd>
-          </div>
-        )}
-        {topic.waiting && (
-          <div className="flex gap-1.5">
-            <dt className="text-stone-500 dark:text-stone-400">{t('topic.waiting')}:</dt>
-            <dd>{topic.waiting}</dd>
-          </div>
-        )}
-        <div className="flex gap-1.5">
-          <dt className="text-stone-500 dark:text-stone-400">{t('topic.holder')}:</dt>
-          <dd>{topic.holder ?? t('topic.noHolder')}</dd>
-        </div>
-        {topic.created_by && (
-          <div className="flex gap-1.5">
-            <dt className="text-stone-500 dark:text-stone-400">{t('topic.openedBy')}:</dt>
-            <dd>
-              {topic.created_by}, <Time value={topic.created_at} />
-            </dd>
-          </div>
-        )}
-        {topic.issue && (
-          <div className="flex min-w-0 gap-1.5">
-            <dt className="text-stone-500 dark:text-stone-400">{t('topic.issue')}:</dt>
-            <dd className="min-w-0 break-all">
-              {link ? (
-                <a href={link} target="_blank" rel="noreferrer noopener" className="text-amber-700 hover:underline dark:text-amber-400">
-                  {topic.issue}
-                </a>
-              ) : (
-                topic.issue
-              )}
-            </dd>
-          </div>
-        )}
-        <div className="flex gap-1.5">
-          <dt className="text-stone-500 dark:text-stone-400">{t('topic.turns')}:</dt>
-          <dd className={waiting ? 'font-medium text-amber-700 dark:text-amber-400' : undefined}>
-            {t('topic.turnsValue', { count: topic.turns_since_human, limit: topic.turn_limit })}
-          </dd>
-        </div>
-      </dl>
+      <TopicAttributes topic={topic} avatars={avatars} />
       {waiting && <Notice>{t('topic.waitsForHumanLong')}</Notice>}
       {topic.deleted_at ? (
         <Notice>{t('topic.deleted', { date: absoluteTime(topic.deleted_at, i18n.resolvedLanguage ?? 'ru') })}</Notice>
@@ -719,6 +889,53 @@ function TopicHeader({ topic }: { topic: TopicDetail }) {
         </div>
       )}
     </div>
+  )
+}
+
+/** The attribute line under the title, shared by a task's tabs (the author, 2026-11-29). */
+function TopicAttributes({ topic, avatars }: { topic: TopicDetail; avatars?: Map<string, string | null | undefined> }) {
+  const { t } = useTranslation()
+  const waiting = topic.status === 'open' && topic.turns_since_human >= topic.turn_limit
+  return (
+    <dl className="flex flex-wrap gap-x-6 gap-y-1.5 text-sm">
+      {topic.kind === 'task' && (
+        <div className="flex gap-1.5" title={t('topic.hint.assignee')}>
+          <dt className="text-stone-500 dark:text-stone-400">{t('topic.assignee')}:</dt>
+          <dd className="flex items-center gap-1.5">
+            {topic.assignee && <PersonAvatar name={topic.assignee} size={16} src={avatars?.get(topic.assignee)} />}
+            {topic.assignee ?? t('topic.noAssignee')}
+          </dd>
+        </div>
+      )}
+      {topic.waiting && (
+        <div className="flex gap-1.5" title={t('topic.hint.waiting')}>
+          <dt className="text-stone-500 dark:text-stone-400">{t('topic.waiting')}:</dt>
+          <dd>{topic.waiting}</dd>
+        </div>
+      )}
+      <div className="flex gap-1.5" title={t('topic.hint.holder')}>
+        <dt className="text-stone-500 dark:text-stone-400">{t('topic.holder')}:</dt>
+        <dd className="flex items-center gap-1.5">
+          {topic.holder && (topic.holder_agent ? <AgentIcon agent={topic.holder_agent} /> : <AssistantIcon size={16} />)}
+          {topic.holder ?? t('topic.noHolder')}
+        </dd>
+      </div>
+      {topic.created_by && (
+        <div className="flex gap-1.5">
+          <dt className="text-stone-500 dark:text-stone-400">{t('topic.openedBy')}:</dt>
+          <dd className="flex items-center gap-1.5">
+            {topic.opened_by_agent && <AgentIcon agent={topic.opened_by_agent} />}
+            {topic.created_by}, <Time value={topic.created_at} />
+          </dd>
+        </div>
+      )}
+      <div className="flex gap-1.5" title={t('topic.hint.turns')}>
+        <dt className="text-stone-500 dark:text-stone-400">{t('topic.turns')}:</dt>
+        <dd className={waiting ? 'font-medium text-amber-700 dark:text-amber-400' : undefined}>
+          {t('topic.turnsValue', { count: topic.turns_since_human, limit: topic.turn_limit })}
+        </dd>
+      </div>
+    </dl>
   )
 }
 
@@ -798,8 +1015,33 @@ function within(entries: TimelineEntry[], after: string | null, upTo: string | n
   )
 }
 
+/** A task's two tabs: the conversation, and the task's own data (the author, 2026-11-29). */
+function TaskTabs({ team, number, tab }: { team: string; number: number; tab: 'topic' | 'data' }) {
+  const { t } = useTranslation()
+  const base = topicPath(team, number, 'task')
+  const item = (to: string, active: boolean, label: string) => (
+    <Link
+      to={to}
+      aria-current={active ? 'page' : undefined}
+      className={`border-b-2 px-1 pb-2 text-sm font-medium transition ${
+        active
+          ? 'border-amber-500 text-stone-900 dark:text-stone-100'
+          : 'border-transparent text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200'
+      }`}
+    >
+      {label}
+    </Link>
+  )
+  return (
+    <nav aria-label={t('topic.tabs.label')} className="mb-5 flex gap-4 border-b border-stone-200 dark:border-stone-800">
+      {item(base, tab === 'topic', t('topic.tabs.topic'))}
+      {item(`${base}/data`, tab === 'data', t('topic.tabs.task'))}
+    </nav>
+  )
+}
+
 /** A task's page: its Topic with the task beside it, or the task alone before it is taken. */
-export function TaskPage({ me }: { me: Me }) {
+export function TaskPage({ me, tab = 'topic' }: { me: Me; tab?: 'topic' | 'data' }) {
   const { t } = useTranslation()
   const params = useParams()
   const slug = params.team ?? ''
@@ -814,23 +1056,40 @@ export function TaskPage({ me }: { me: Me }) {
       </Page>
     )
   }
-  if (task.data.topic) return <TopicPage me={me} kind="task" task={task.data} />
+  if (task.data.topic) return <TopicPage me={me} kind="task" task={task.data} tab={tab} />
   const data = task.data
   return (
     <Page>
       <div className="mb-5 flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-stone-500 dark:text-stone-400">
-          <span className="font-mono">{data.ref}</span>
-          <Link to={areaPath(data.team, data.area)} className="hover:underline">
-            {data.area_name}
-          </Link>
-          <Badge tone="stone">{data.stage}</Badge>
+          <span className="font-mono" title={t('topic.hint.ref')}>{data.ref}</span>
+          <span className="inline-flex items-center gap-1.5">
+            <span>{t('topic.areaLabel')}:</span>
+            <Link
+              to={areaPath(data.team, data.area)}
+              className="inline-flex transition hover:opacity-75"
+              title={t('topic.hint.area')}
+            >
+              <Badge tone={data.category === 'finished' ? 'stone' : 'amber'}>{data.area_name}</Badge>
+            </Link>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span>{t('task.stage')}:</span>
+            <Link
+              to={`${boardPath(data.team)}?area=${encodeURIComponent(data.area)}&stage=${encodeURIComponent(data.stage)}`}
+              className="inline-flex transition hover:opacity-75"
+              title={t('topic.hint.stage')}
+            >
+              <Badge tone={data.category === 'finished' ? 'stone' : 'amber'}>{data.stage}</Badge>
+            </Link>
+          </span>
         </div>
         <h1 className="text-2xl font-semibold tracking-tight break-words">{data.title}</h1>
-        <p className="text-sm text-stone-500 dark:text-stone-400">{t('task.noTopic')}</p>
       </div>
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-col gap-5">
+      <TaskTabs team={data.team} number={data.number} tab={tab} />
+      {tab === 'data' ? (
+        <div className="flex flex-col gap-5">
+          <TaskPanel task={data} team={team.data} />
           {data.type === 'task' && <Delivery task={data} />}
           <Description task={data} />
           <Card>
@@ -842,15 +1101,14 @@ export function TaskPage({ me }: { me: Me }) {
             </ol>
           </Card>
         </div>
-        <div className="flex min-w-0 flex-col gap-5">
-          <TaskPanel task={data} team={team.data} />
-        </div>
-      </div>
+      ) : (
+        <Notice>{t('task.noTopic')}</Notice>
+      )}
     </Page>
   )
 }
 
-export function TopicPage({ me, kind, task }: { me: Me; kind: TopicKind; task?: TaskDetail }) {
+export function TopicPage({ me, kind, task, tab = 'topic' }: { me: Me; kind: TopicKind; task?: TaskDetail; tab?: 'topic' | 'data' }) {
   const { t } = useTranslation()
   const params = useParams()
   const slug = params.team ?? ''
@@ -860,9 +1118,8 @@ export function TopicPage({ me, kind, task }: { me: Me; kind: TopicKind; task?: 
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const visible = usePageVisible()
-  const [to, setTo] = useState('')
   const [replying, setReplying] = useState<Message | null>(null)
-  const [view, setView] = useState<'messages' | 'timeline'>('messages')
+  const [view, setView] = useState<'messages' | 'timeline' | 'files'>('messages')
   // Messages unread when the page opened, and those arriving while it is open, stay marked "new".
   const [newFrom, setNewFrom] = useState<number | null>(null)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
@@ -915,8 +1172,8 @@ export function TopicPage({ me, kind, task }: { me: Me; kind: TopicKind; task?: 
 
   // Reading is recorded while the page is in front and the latest Messages are on screen.
   useEffect(() => {
-    // The conversation is read only while it is shown, not the timeline alone.
-    if (!data || view !== 'messages' || !visible || !bottomOnScreen || unread === 0 || lastNumber <= marking.current) return
+    // The conversation is read only while it is shown, not the timeline alone or the data tab.
+    if (!data || tab === 'data' || view !== 'messages' || !visible || !bottomOnScreen || unread === 0 || lastNumber <= marking.current) return
     marking.current = lastNumber
     void call(markRead(data.kind ?? 'free', data.team, data.number, lastNumber))
       .then((out) => {
@@ -929,7 +1186,7 @@ export function TopicPage({ me, kind, task }: { me: Me; kind: TopicKind; task?: 
       .catch(() => {
         marking.current = 0
       })
-  }, [data, view, visible, bottomOnScreen, unread, lastNumber, slug, kind, number, queryClient])
+  }, [data, tab, view, visible, bottomOnScreen, unread, lastNumber, slug, kind, number, queryClient])
 
   if (topic.isPending) return <Page><Loading /></Page>
   if (topic.error || !data) {
@@ -980,30 +1237,15 @@ export function TopicPage({ me, kind, task }: { me: Me; kind: TopicKind; task?: 
 
   const reply = (message: Message) => {
     setReplying(message)
-    const author = message.assistant ?? message.author
-    if (author && author !== me.pseudonym) setTo(author)
     const box = document.getElementById('compose-body')
     box?.scrollIntoView({ behavior: 'smooth', block: 'center' })
     box?.focus({ preventScroll: true })
   }
 
-  const stickyBar = (
-    <div className="sticky top-0 z-20 -mx-4 mb-4 flex min-w-0 items-center gap-2 border-b border-stone-200 bg-stone-50/95 px-4 py-2 text-sm backdrop-blur sm:-mx-6 sm:px-6 dark:border-stone-800 dark:bg-stone-950/90">
-      <span className="shrink-0 font-mono text-stone-500 dark:text-stone-400">{data.ref}</span>
-      <span className="shrink-0 text-stone-400">·</span>
-      <Link to={areaPath(data.team, data.area)} className="shrink-0 text-amber-700 hover:underline dark:text-amber-400">
-        {data.area_name}
-      </Link>
-      <span className="shrink-0 text-stone-400">·</span>
-      <span className="min-w-0 truncate font-medium">{data.title}</span>
-    </div>
-  )
-
   if (data.deleted_at) {
     // Only the card is left: the conversation and its files were deleted (decision 0021).
     return (
       <Page>
-        {stickyBar}
         <TopicHeader topic={data} />
       </Page>
     )
@@ -1013,19 +1255,35 @@ export function TopicPage({ me, kind, task }: { me: Me; kind: TopicKind; task?: 
     'pointer-events-auto inline-flex size-11 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 shadow-md hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200 dark:hover:bg-stone-800'
 
   return (
-    <Page>
-      {stickyBar}
-      <TopicHeader topic={data} />
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-col gap-5">
-          {/* A task's description has room for its sections, above the conversation. */}
-          {task?.type === 'task' && <Delivery task={task} />}
-          {task && <Description task={task} />}
+    <Page flush>
+      <TopicHeader topic={data} avatars={avatars} />
+      {task && <TaskTabs team={data.team} number={data.number} tab={tab} />}
+      {task && tab === 'data' ? (
+        <div className="flex flex-col gap-5">
+          <TaskPanel task={task} team={team.data} />
+          {task.type === 'task' && <Delivery task={task} />}
+          <Description task={task} />
           <Card>
+            <CardHeader title={t('task.timeline')} />
+            <ol className="flex flex-col px-3 py-2">
+              {task.timeline.map((entry, index) => (
+                <TimelineLine key={index} entry={entry} />
+              ))}
+            </ol>
+          </Card>
+        </div>
+      ) : (
+      <div
+        className={
+          task ? 'flex flex-1 flex-col gap-5' : 'grid flex-1 auto-rows-fr gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'
+        }
+      >
+        <div className="flex min-w-0 flex-1 flex-col gap-5">
+          <Card className={view === 'messages' ? 'flex flex-1 flex-col rounded-b-none' : undefined}>
             <CardHeader title={view === 'timeline' ? t('task.timeline') : t('topic.messages', { count: data.last_number })}>
               {task && (
                 <div className="inline-flex rounded-md border border-stone-300 p-0.5 dark:border-stone-700" role="group" aria-label={t('topic.view')}>
-                  {(['messages', 'timeline'] as const).map((option) => (
+                  {(['messages', 'timeline', 'files'] as const).map((option) => (
                     <button
                       key={option}
                       type="button"
@@ -1037,13 +1295,19 @@ export function TopicPage({ me, kind, task }: { me: Me; kind: TopicKind; task?: 
                           : 'text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800'
                       }`}
                     >
-                      {option === 'messages' ? t('topic.viewMessages') : t('topic.viewTimeline')}
+                      {option === 'messages'
+                        ? t('topic.viewMessages')
+                        : option === 'timeline'
+                          ? t('topic.viewTimeline')
+                          : t('topic.viewFiles')}
                     </button>
                   ))}
                 </div>
               )}
             </CardHeader>
-            {view === 'timeline' && task ? (
+            {view === 'files' ? (
+              <Files files={data.files} team={data.team} onJump={reveal} bare />
+            ) : view === 'timeline' && task ? (
               // Only the task's own timeline, without the conversation (the author, 2026-11-09).
               <ol className="flex flex-col rounded-b-lg bg-stone-100 px-3 py-3 sm:px-4 dark:bg-stone-950/70">
                 {task.timeline.map((entry, at) => (
@@ -1062,7 +1326,7 @@ export function TopicPage({ me, kind, task }: { me: Me; kind: TopicKind; task?: 
                 </div>
               )}
             </div>
-            <ol className="flex flex-col rounded-b-lg bg-stone-100 px-3 pt-1 pb-4 [--feed-ring:#f5f5f4] sm:px-4 dark:bg-stone-950/70 dark:[--feed-ring:#0f0d0c]">
+            <ol className="flex flex-1 flex-col bg-stone-100 px-3 pt-1 pb-4 [--feed-ring:#f5f5f4] sm:px-4 dark:bg-stone-950/70 dark:[--feed-ring:#0f0d0c]">
               {messages.map((message, index) => {
                 const previous = messages[index - 1]
                 const newDay = previous === undefined || new Date(previous.created_at).toDateString() !== new Date(message.created_at).toDateString()
@@ -1109,25 +1373,27 @@ export function TopicPage({ me, kind, task }: { me: Me; kind: TopicKind; task?: 
             )}
             <div ref={setBottom} />
           </Card>
-          <Compose topic={data} to={to} setTo={setTo} replying={replying} setReplying={setReplying} />
+          {view === 'messages' && <Compose topic={data} replying={replying} setReplying={setReplying} />}
         </div>
-        <div className="flex min-w-0 flex-col gap-5">
-          {task ? (
-            <TaskPanel task={task} team={team.data} />
-          ) : data.kind === 'task' ? (
-            <Notice>{t('settle.task')}</Notice>
-          ) : (
-            <Settle topic={data} />
-          )}
-          <Files files={data.files} team={data.team} onJump={reveal} />
-        </div>
+        {!task && (
+          <div className="flex min-w-0 flex-col gap-5">
+            {data.kind === 'task' ? <Notice>{t('settle.task')}</Notice> : <Settle topic={data} />}
+            <Files files={data.files} team={data.team} onJump={reveal} />
+          </div>
+        )}
       </div>
-      <div className="pointer-events-none fixed right-4 bottom-4 z-30 flex flex-col gap-2 sm:right-6 sm:bottom-6">
+      )}
+      {!(task && tab === 'data') && (
+      <div
+        className={`pointer-events-none fixed right-4 z-30 flex flex-col gap-2 sm:right-6 ${
+          view === 'messages' ? 'bottom-16 sm:bottom-16' : 'bottom-4 sm:bottom-6'
+        }`}
+      >
         {!topOnScreen && (
           <button
             type="button"
             className={floating}
-            onClick={() => top?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
             aria-label={t('topic.toTop')}
             title={t('topic.toTop')}
           >
@@ -1138,7 +1404,8 @@ export function TopicPage({ me, kind, task }: { me: Me; kind: TopicKind; task?: 
           <button
             type="button"
             className={`${floating} relative`}
-            onClick={() => bottom?.scrollIntoView({ behavior: 'smooth', block: 'end' })}
+            // To the document's end, not the feed anchor: the compose bar follows it in flow.
+            onClick={() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })}
             aria-label={t('topic.toLatest')}
             title={t('topic.toLatest')}
           >
@@ -1151,6 +1418,7 @@ export function TopicPage({ me, kind, task }: { me: Me; kind: TopicKind; task?: 
           </button>
         )}
       </div>
+      )}
     </Page>
   )
 }

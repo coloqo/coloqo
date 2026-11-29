@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Suspense, lazy, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -7,7 +7,44 @@ import { api, call, topicPath, type TaskDetail, type TeamDetail, type TimelineEn
 import { issueLink } from '../lib/format'
 import { Markdown } from './Markdown'
 import { Time } from './Time'
-import { Badge, Button, Card, CardHeader, ErrorNote, Notice, Select, Textarea } from './ui'
+import { Button, Card, CardHeader, ErrorNote, Notice, Select, Textarea } from './ui'
+
+/**
+ * A reference to another task: the page shows its number first, then the title arrives from
+ * the API with a spinner meanwhile; the hover hint carries the stage, the assignee and a piece
+ * of the description (the author, 2026-11-29).
+ */
+function TaskRef({ team, number }: { team: string; number: number }) {
+  const brief = useQuery({
+    queryKey: ['task', team, number],
+    queryFn: async () => {
+      // Dev-only artificial delay, to watch the progressive load (the author, 2026-11-29).
+      if (import.meta.env.DEV) await new Promise((resolve) => setTimeout(resolve, 1500))
+      return call(api.GET('/api/team/{team}/task/{number}', { params: { path: { team, number } } }))
+    },
+    enabled: team !== '' && number > 0,
+  })
+  const data = brief.data
+  const description = data?.description ?? ''
+  const hint = data
+    ? `${data.ref} · ${data.stage} · ${data.assignee ?? '—'}\n\n${description.slice(0, 240)}${description.length > 240 ? '…' : ''}`
+    : undefined
+  return (
+    <Link
+      to={topicPath(team, number, 'task')}
+      title={hint}
+      className="text-amber-700 hover:underline dark:text-amber-400"
+    >
+      <span className="font-mono">{data ? data.ref : `T-${number}`}</span>
+      {data && <> — {data.title}</>}
+      {brief.isPending && (
+        <svg viewBox="0 0 16 16" aria-hidden="true" className="ml-1 inline-block size-3 animate-spin align-[-1px]">
+          <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="28" strokeDashoffset="10" strokeLinecap="round" />
+        </svg>
+      )}
+    </Link>
+  )
+}
 
 /** The text of a timeline entry, for the feed and for a task without a Topic. */
 export function TimelineText({ entry }: { entry: TimelineEntry }) {
@@ -122,9 +159,8 @@ export function TaskPanel({ task, team }: { task: TaskDetail; team?: TeamDetail 
   )
   return (
     <Card>
-      <CardHeader title={task.type === 'promise' ? t('task.promise') : t('task.task')} />
+      <CardHeader title={task.type === 'promise' ? t('task.promise') : t('task.properties')} />
       <dl className="flex flex-col gap-2 px-4 py-3">
-        {row(t('task.stage'), <Badge tone={finished ? 'stone' : 'amber'}>{task.stage}</Badge>)}
         {row(
           t('task.assignee'),
           team?.tracker && !finished ? (
@@ -164,33 +200,31 @@ export function TaskPanel({ task, team }: { task: TaskDetail; team?: TeamDetail 
         {task.links.length > 0 &&
           row(
             t('task.links'),
-            <span className="flex flex-wrap gap-x-2">
+            // Each link on its own line, truncating like the header's issue link (0039).
+            <span className="flex min-w-0 flex-col gap-1">
               {task.links.map((link) => {
                 const href = link.url || issueLink(link.key)
                 return href ? (
-                  <a key={link.key} href={href} target="_blank" rel="noreferrer noopener" className="text-amber-700 hover:underline dark:text-amber-400">
+                  <a
+                    key={link.key}
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    title={link.key}
+                    className="truncate text-amber-700 hover:underline dark:text-amber-400"
+                  >
                     {link.key}
                   </a>
                 ) : (
-                  <span key={link.key}>{link.key}</span>
+                  <span key={link.key} title={link.key} className="truncate">
+                    {link.key}
+                  </span>
                 )
               })}
             </span>,
           )}
-        {task.parent &&
-          row(
-            t('task.parent'),
-            <Link to={topicPath(task.team, task.parent, 'task')} className="font-mono text-amber-700 hover:underline dark:text-amber-400">
-              T-{task.parent}
-            </Link>,
-          )}
-        {task.source &&
-          row(
-            t('task.source'),
-            <Link to={topicPath(task.team, task.source, 'task')} className="font-mono text-amber-700 hover:underline dark:text-amber-400">
-              T-{task.source}
-            </Link>,
-          )}
+        {task.parent && row(t('task.parent'), <TaskRef team={task.team} number={task.parent} />)}
+        {task.source && row(t('task.source'), <TaskRef team={task.team} number={task.source} />)}
         {(task.period_start || task.period_end) &&
           row(t('task.period'), `${task.period_start ?? '…'} — ${task.period_end ?? '…'}`)}
         {task.progress && row(t('task.progress'), <Progress done={task.progress.done} total={task.progress.total} />)}
@@ -223,7 +257,7 @@ export function Progress({ done, total }: { done: number; total: number }) {
 const MarkdownEditor = lazy(() => import('./MarkdownEditor').then((module) => ({ default: module.MarkdownEditor })))
 
 /** How many lines a long text shows before "Show it all": it keeps what follows within reach. */
-const FOLDED_LINES = 4
+const FOLDED_LINES = 20
 
 /** A long text shown in part, fading out, with a button to show it all and to fold it again. */
 function Folded({ children }: { children: React.ReactNode }) {
@@ -235,7 +269,7 @@ function Folded({ children }: { children: React.ReactNode }) {
   const [fade, setFade] = useState(0)
   useLayoutEffect(() => {
     if (!box.current) return
-    // Four lines of the text's own line height in full, then two more fading out, so it shows
+    // Twenty lines of the text's own line height in full, then two more fading out, so it shows
     // that the text goes on; a text barely longer is shown whole.
     const line = parseFloat(getComputedStyle(box.current).lineHeight) || 24
     const folded = Math.round(line * (FOLDED_LINES + 2))
@@ -292,11 +326,7 @@ export function Delivery({ task }: { task: TaskDetail }) {
       void queryClient.invalidateQueries({ queryKey: ['task', task.team] })
     },
   })
-  const taskLink = (number: number) => (
-    <Link key={number} to={topicPath(task.team, number, 'task')} className="font-mono text-amber-700 hover:underline dark:text-amber-400">
-      T-{number}
-    </Link>
-  )
+  const taskLink = (number: number) => <TaskRef key={number} team={task.team} number={number} />
   return (
     <Card>
       <CardHeader title={t('task.delivery')} />
@@ -350,9 +380,11 @@ export function Delivery({ task }: { task: TaskDetail }) {
 }
 
 /**
- * The task's description, edited in place like Obsidian edits Markdown: the line under the
- * cursor shows its Markdown, the rest reads as rendered (the author, 2026-11-09). Save and cancel
- * appear once it changed; each saved text is kept in its history (decision 0033).
+ * The task's description reads as rendered Markdown; "Show it all" unfolds it without leaving
+ * the read view (the author, 2026-11-29). Editing is a separate act, entered with the Edit
+ * button: in place like Obsidian edits Markdown, the line under the cursor shows its Markdown,
+ * the rest reads as rendered (the author, 2026-11-09). Save and cancel appear once it changed
+ * and return to the read view; each saved text is kept in its history (decision 0033).
  */
 export function Description({ task }: { task: TaskDetail }) {
   const { t } = useTranslation()
@@ -378,35 +410,45 @@ export function Description({ task }: { task: TaskDetail }) {
       ),
     onSuccess: () => {
       setBase(text)
+      setOpen(false)
       void queryClient.invalidateQueries({ queryKey: ['task', task.team] })
     },
   })
   return (
     <Card>
-      <CardHeader title={t('task.description')} />
+      <CardHeader title={t('task.description')}>
+        {!open && !dirty && (
+          <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
+            {t('common.edit')}
+          </Button>
+        )}
+      </CardHeader>
       <div className="flex flex-col gap-3 px-4 py-3">
-        {/* Folded until opened or edited: a long text keeps the conversation within reach. */}
+        {/* A long text stays folded so the conversation is within reach; unfolding keeps the read view. */}
         {open || dirty ? (
           <Suspense fallback={<Markdown text={text} />}>
             <MarkdownEditor value={text} onChange={setText} placeholder={t('task.descriptionPlaceholder')} />
           </Suspense>
+        ) : task.description ? (
+          <Folded>
+            <Markdown text={task.description} />
+          </Folded>
         ) : (
-          <div onClick={() => setOpen(true)} className="cursor-text">
-            {task.description ? (
-              <Folded>
-                <Markdown text={task.description} />
-              </Folded>
-            ) : (
-              <p className="text-sm text-stone-400 dark:text-stone-500">{t('task.descriptionPlaceholder')}</p>
-            )}
-          </div>
+          <p className="text-sm text-stone-400 dark:text-stone-500">{t('task.descriptionPlaceholder')}</p>
         )}
         {dirty && (
           <div className="flex items-center gap-2">
             <Button size="sm" variant="primary" onClick={() => save.mutate()} disabled={save.isPending}>
               {t('common.save')}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setText(base)}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setText(base)
+                setOpen(false)
+              }}
+            >
               {t('common.cancel')}
             </Button>
             <ErrorNote>{save.error ? String(save.error) : null}</ErrorNote>

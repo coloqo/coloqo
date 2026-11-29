@@ -87,9 +87,12 @@ def test_topic_opened_by_assistant_is_held_by_it(setup: Setup) -> None:
 
     assert topic["ref"] == f"T-{topic['number']}"
     assert topic["holder"] == setup.alice_api.assistant
+    assert topic["holder_agent"] == "claude"
+    assert topic["opened_by_agent"] == "claude"
     assert topic["last_number"] == 1
     assert topic["turns_since_human"] == 0
     assert topic["messages"][0]["assistant"] == setup.alice_api.assistant
+    assert topic["messages"][0]["agent"] == "claude"
 
 
 def test_addressed_topic_lands_in_inbox_until_read(setup: Setup) -> None:
@@ -105,6 +108,43 @@ def test_addressed_topic_lands_in_inbox_until_read(setup: Setup) -> None:
     assert (entry["number"], entry["unread"], entry["addressed"]) == (topic["number"], 1, True)
     bob.post(f"/api/team/{setup.team}/task/{topic['number']}/read", json={"number": 1})
     assert bob.get("/api/inbox").json() == []
+
+
+def test_mentions_notify_the_named_people(setup: Setup) -> None:
+    """A mentioned person gets the Message addressed; an unknown nick notifies no one (0040).
+
+    Args:
+        setup: The Team.
+    """
+    topic = _open(setup)
+    reply = setup.alice.post(
+        f"/api/team/{setup.team}/task/{topic['number']}/message",
+        json={"number": 2, "body": "@bob @nobody look", "mentions": ["bob", "nobody"]},
+    )
+    assert reply.status_code == 201, reply.text
+    assert reply.json()["mentions"] == ["bob"]
+    assert reply.json()["mention_all"] is False
+
+    (entry,) = setup.bob_web.client.get("/api/inbox").json()
+    assert (entry["number"], entry["addressed"]) == (topic["number"], True)
+
+
+def test_mention_all_notifies_the_whole_team(setup: Setup) -> None:
+    """@all addresses every member of the Team (0040).
+
+    Args:
+        setup: The Team.
+    """
+    topic = _open(setup)
+    reply = setup.alice.post(
+        f"/api/team/{setup.team}/task/{topic['number']}/message",
+        json={"number": 2, "body": "@all heads up", "mentions": ["all"]},
+    )
+    assert reply.status_code == 201, reply.text
+    assert reply.json()["mention_all"] is True
+
+    (entry,) = setup.bob_web.client.get("/api/inbox").json()
+    assert entry["addressed"] is True
 
 
 def test_reply_with_taken_number_returns_unread(setup: Setup) -> None:
@@ -554,6 +594,49 @@ def test_file_upload_attach_download(setup: Setup) -> None:
     assert download.headers["content-type"] == "application/octet-stream"
     assert "sandbox" in download.headers["content-security-policy"]
     assert not file["preview"]
+
+
+def test_removing_an_unattached_file_deletes_it(setup: Setup) -> None:
+    """The uploader deletes an unattached file; an attached one stays with its Message.
+
+    Args:
+        setup: The Team.
+    """
+    tid = _open(setup)["number"]
+    alice = setup.alice_api.client
+    file = _upload(alice, tid, "draft.sql", b"select 1;\n", "text/plain")
+
+    assert setup.bob_web.client.delete(f"/api/team/acme/file/{file['number']}").status_code == 403
+    assert alice.delete(f"/api/team/acme/file/{file['number']}").status_code == 204
+    assert alice.get(f"/api/team/acme/file/{file['number']}").status_code == 404
+
+    attached = _upload(alice, tid, "kept.sql", b"select 2;\n", "text/plain")
+    alice.post(
+        f"/api/team/acme/task/{tid}/message",
+        json={"number": 2, "body": "see", "files": [attached["number"]]},
+    )
+    assert alice.delete(f"/api/team/acme/file/{attached['number']}").status_code == 409
+
+
+def test_a_message_of_files_alone_sends(setup: Setup) -> None:
+    """Files without text make a Message; nothing at all is refused.
+
+    Args:
+        setup: The Team.
+    """
+    tid = _open(setup)["number"]
+    alice = setup.alice_api.client
+    file = _upload(alice, tid, "only.sql", b"select 1;\n", "text/plain")
+
+    empty = alice.post(f"/api/team/acme/task/{tid}/message", json={"number": 2, "body": ""})
+    sent = alice.post(
+        f"/api/team/acme/task/{tid}/message",
+        json={"number": 2, "body": "", "files": [file["number"]]},
+    )
+
+    assert empty.status_code == 422
+    assert sent.status_code == 201, sent.text
+    assert sent.json()["files"][0]["number"] == file["number"]
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(24)
