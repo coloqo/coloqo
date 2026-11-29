@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useParams, useSearchParams } from 'react-router'
 
@@ -293,8 +293,24 @@ export function BoardPage() {
   const { t } = useTranslation()
   const slug = useParams().team ?? ''
   const [filter, setFilter] = useBoardFilter()
+  const [params] = useSearchParams()
+  const stageParam = params.get('stage')
   const team = useTeam(slug)
   const board = useBoard(slug, filter)
+  // A task's stage badge links here: land on the column holding that stage, once per arrival.
+  // The highlight is a CSS animation (board-land), so no state is needed for it.
+  const landedIndex =
+    stageParam && board.data
+      ? board.data.columns.findIndex((column) =>
+          column.stages.some((stage) => stage.toLowerCase() === stageParam.toLowerCase()),
+        )
+      : -1
+  const landedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (landedIndex < 0 || !stageParam || landedFor.current === stageParam) return
+    landedFor.current = stageParam
+    document.getElementById(`board-col-${landedIndex}`)?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' })
+  }, [stageParam, landedIndex])
   const promises = useTasks(slug, { type: 'promise' })
   const queryClient = useQueryClient()
   const [dragged, setDragged] = useState<CardData | null>(null)
@@ -435,7 +451,10 @@ export function BoardPage() {
             return (
               <section
                 key={column.name}
-                className={`relative flex max-w-md min-w-0 flex-1 basis-0 flex-col self-start rounded-lg bg-stone-200/70 dark:bg-stone-800/70 ${
+                id={`board-col-${index}`}
+                className={`relative flex max-w-md min-w-0 flex-1 basis-0 flex-col self-start scroll-mt-24 rounded-lg bg-stone-200/70 dark:bg-stone-800/70 ${
+                  landedIndex === index ? 'board-land' : ''
+                } ${
                   dragged && dragged.column !== index ? 'opacity-50 outline-2 outline-stone-400 outline-dashed dark:outline-stone-500' : ''
                 }`}
               >

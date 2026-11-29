@@ -162,6 +162,26 @@
       "open": "open",
       "closed": "closed"
     },
+    "statusLabel": "Topic",
+    "areaLabel": "Area",
+    "tabs": {
+      "label": "Task sections",
+      "topic": "Topic",
+      "task": "Task"
+    },
+    "hint": {
+      "ref": "The task's number in this Team: T for a task, F for a free Topic.",
+      "area": "The Area the task lives in — a permanent section of the Team.",
+      "stage": "The stage of work in the Team's workflow (Analysis, Design, Code…). The assignee's Assistant moves the task. Click opens the board at this stage.",
+      "assignee": "The person whose task this is; their Assistant moves it through the stages.",
+      "holder": "The Assistant currently leading the work on this task.",
+      "turns": "Assistant turns since a human last wrote in the Topic. At the limit the Topic waits for a human.",
+      "waiting": "The task waits for someone or something outside the Team.",
+      "status": {
+        "open": "The Topic is open: the question is not settled yet. It closes when the task is done or cancelled.",
+        "closed": "The Topic is closed: the question is settled; the outcome is below."
+      }
+    },
     "archived": "In the archive: the conversation is deleted on {{date}}. A new message reopens the Topic.",
     "deleted": "The conversation was deleted on {{date}}; the outcome and the Topic’s details remain.",
     "showEarlier": "Show earlier messages",
@@ -172,7 +192,8 @@
     "waiting": "Waiting for",
     "view": "What to show",
     "viewMessages": "Conversation",
-    "viewTimeline": "Timeline"
+    "viewTimeline": "Timeline",
+    "viewFiles": "Files"
   },
   "message": {
     "reply": "Reply",
@@ -202,8 +223,10 @@
   },
   "compose": {
     "title": "Your reply",
-    "placeholder": "Write a Message…",
-    "markdownHint": "Markdown is supported. Ctrl+Enter sends.",
+    "placeholder": "Message…",
+    "markdownHint": "Markdown is supported. Enter sends; Shift+Enter or Ctrl+Enter makes a new line. @ mentions a person.",
+    "mentionAll": "Everyone in the Team",
+    "dropHint": "Drop the files to attach them",
     "toEveryone": "Everyone in the Topic",
     "toMember": "{{name}} — any of their Assistants",
     "attach": "Attach a file",
@@ -228,7 +251,8 @@
   "files": {
     "title": "Files",
     "inMessage": "in Message #{{number}}",
-    "notAttached": "not attached"
+    "notAttached": "not attached",
+    "empty": "No files yet"
   },
   "images": {
     "open": "Open image {{name}}",
@@ -376,12 +400,13 @@
   },
   "task": {
     "task": "Task",
+    "properties": "Properties",
     "promise": "Promise",
     "stage": "Stage",
     "assignee": "Assignee",
     "unassigned": "unassigned",
     "waiting": "Waiting for",
-    "links": "Links",
+    "links": "External issues",
     "parent": "Part of",
     "source": "Found within",
     "period": "Period",

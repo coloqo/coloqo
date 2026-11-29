@@ -59,7 +59,7 @@ function FileAddress() {
 function Shell({ me }: { me: Me }) {
   useEventStream(true)
   return (
-    <div className="min-h-dvh">
+    <div className="flex min-h-dvh flex-col">
       <Header me={me} />
       <Routes>
         <Route path="/" element={<Home />} />
@@ -68,6 +68,7 @@ function Shell({ me }: { me: Me }) {
         <Route path="/team/:team/area/:area" element={<TeamPage />} />
         <Route path="/team/:team/topic/:number" element={<TopicPage me={me} kind="free" />} />
         <Route path="/team/:team/task/:number" element={<TaskPage me={me} />} />
+        <Route path="/team/:team/task/:number/data" element={<TaskPage me={me} tab="data" />} />
         <Route path="/team/:team/board" element={<BoardPage />} />
         <Route path="/team/:team/board/settings" element={<BoardSettingsPage />} />
         <Route path="/team/:team/settings" element={<TeamSettingsPage />} />
