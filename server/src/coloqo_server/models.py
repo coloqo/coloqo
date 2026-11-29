@@ -603,6 +603,7 @@ class Message(Base):
         by_holder: Its Assistant held the Topic when it was written.
         system: Written by Coloqo itself, e.g. closing a Topic for inactivity; the author is
             then the Topic's opener, only to keep the row whole.
+        mention_all: The Message mentions the whole Team (decision 0040).
         body: Markdown text, shown without HTML.
         created_at: When it was written.
     """
@@ -630,8 +631,27 @@ class Message(Base):
     reply_to: Mapped[int | None] = mapped_column(Integer)
     by_holder: Mapped[bool] = mapped_column(default=False, server_default="false")
     system: Mapped[bool] = mapped_column(default=False, server_default="false")
+    mention_all: Mapped[bool] = mapped_column(default=False, server_default="false")
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MessageMention(Base):
+    """A person a Message mentions (decision 0040).
+
+    Attributes:
+        message_id: The Message.
+        user_id: The mentioned Member of its Team.
+    """
+
+    __tablename__ = "message_mentions"
+
+    message_id: Mapped[int] = mapped_column(
+        ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
 
 
 class File(Base):

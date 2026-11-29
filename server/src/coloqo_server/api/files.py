@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import unquote
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -257,6 +257,45 @@ def serve(request: Request, file: File) -> FileResponse:
         headers={"X-Content-SHA256": file.sha256, **FILE_HEADERS},
         content_disposition_type="inline" if inline else "attachment",
     )
+
+
+@router.delete("/team/{team}/file/{number}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_file(
+    request: Request,
+    team: str,
+    number: int,
+    actor: ActorDep,
+    db: DB,
+) -> Response:
+    """Delete a file its uploader has not attached to a Message yet.
+
+    The web removes a file from the compose form with this; an attached file stays with its
+    Message.
+
+    Args:
+        request: The incoming request, for the instance's file directory.
+        team: The Team's slug.
+        number: The file's number.
+        actor: The caller, the file's uploader.
+        db: Database session.
+
+    Raises:
+        HTTPException: 404 when there is no such file; 403 when the caller is not its
+            uploader; 409 when the file is attached to a Message.
+    """
+    found, _ = await team_for(db, team, actor.user.id)
+    file = await db.scalar(select(File).where(File.team_id == found.id, File.number == number))
+    if file is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such file")
+    if file.uploaded_by != actor.user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the uploader deletes a file")
+    if file.message_id is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "The file is attached to a Message")
+    path = _path(Path(request.app.state.settings.files_dir), file, file.team_id)
+    await db.delete(file)
+    await db.commit()
+    path.unlink(missing_ok=True)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/team/{team}/file/{number}")

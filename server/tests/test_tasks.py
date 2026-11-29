@@ -675,8 +675,10 @@ def test_a_task_is_taken_out_of_its_parent(setup: Setup) -> None:
     path = _path(setup, task["number"])
 
     same = setup.alice.patch(path, json={"parent": promise["number"]}).json()
+    assert same["parent_title"] == "Invoices"
     title_only = setup.alice.patch(path, json={"title": "API v2"}).json()
     out = setup.alice.patch(path, json={"parent": None}).json()
+    assert out["parent_title"] is None
     kinds = [e["kind"] for e in setup.alice.get(path).json()["timeline"]]
     released = [
         e["data"]

@@ -28,6 +28,7 @@ from coloqo_server.models import (
     Member,
     Message,
     MessageKind,
+    MessageMention,
     Participant,
     Project,
     Stage,
@@ -124,8 +125,11 @@ class MessageOut(BaseModel):
         author: Pseudonym of the User on whose behalf it is written.
         assistant: Name of the Assistant that wrote it; ``None`` when the human wrote it.
         assistant_key: Its key.
+        agent: The agent its session runs in: ``claude``, ``codex`` or ``qwen`` (0035).
         to: Pseudonym of the addressee; ``None`` for everyone in the Topic.
         to_assistant: Name of the addressed Assistant, if a specific one.
+        mentions: Pseudonyms of the people the Message mentions (decision 0040).
+        mention_all: The Message mentions the whole Team.
         meant_for: Name of the Assistant it was meant for, when that session was offline and
             the Message went to its person (decision 0029).
         human_part: The human's part in an Assistant's reply (decision 0026); ``None`` for a
@@ -143,8 +147,11 @@ class MessageOut(BaseModel):
     author: str | None
     assistant: str | None
     assistant_key: str | None
+    agent: Literal["claude", "codex", "qwen"] | None = None
     to: str | None
     to_assistant: str | None
+    mentions: list[str] = Field(default_factory=list)
+    mention_all: bool = False
     meant_for: str | None = None
     human_part: HumanPart | None
     reply_to: int | None
@@ -176,7 +183,10 @@ class TopicOut(BaseModel):
         outcome: How it was settled.
         holder: Name of the holding Assistant.
         holder_key: Its key.
+        holder_agent: The agent its session runs in: ``claude``, ``codex`` or ``qwen`` (0035).
         created_by: Pseudonym of whoever opened it.
+        opened_by_agent: When an Assistant opened it, the agent its session runs in (0035);
+            the first Message is the opener's.
         last_number: Number of the newest Message.
         turns_since_human: Assistants' turns since a human last took part: their Message,
             their words or a reply written with them.
@@ -211,7 +221,9 @@ class TopicOut(BaseModel):
     outcome: str
     holder: str | None
     holder_key: str | None
+    holder_agent: Literal["claude", "codex", "qwen"] | None = None
     created_by: str | None
+    opened_by_agent: Literal["claude", "codex", "qwen"] | None = None
     last_number: int
     turns_since_human: int
     turn_limit: int
@@ -270,6 +282,9 @@ class MessageIn(BaseModel):
         kind: ``message`` — a turn; ``progress`` — the holder's note on its own work. Service
             lines have their own operations.
         to: Pseudonym of a Member or an Assistant's name; empty for everyone in the Topic.
+        mentions: Pseudonyms of the people to mention, with or without the leading ``@``;
+            ``all`` mentions the whole Team. A nick that is no member's notifies no one
+            (decision 0040).
         files: Numbers of files uploaded to this Topic to attach.
         as_human: The Assistant relays its human's own words; resets the turn count.
         with_human: The Assistant's human asked for this Message or saw its text (0026); resets
@@ -278,9 +293,10 @@ class MessageIn(BaseModel):
     """
 
     number: int = Field(ge=1)
-    body: str = Field(min_length=1, max_length=50_000)
+    body: str = Field(default="", max_length=50_000)
     kind: MessageKind = MessageKind.Message
     to: str | None = None
+    mentions: list[str] = Field(default_factory=list, max_length=50)
     files: list[int] = Field(default_factory=list, max_length=20)
     as_human: bool = False
     with_human: bool = False
@@ -344,12 +360,14 @@ class Who:
         key: Its public key.
         name: Its shown name.
         project: Its project's key, so the project's other sessions know it (decision 0024).
+        agent: The agent its session runs in (decision 0035).
     """
 
     id: int
     key: str
     name: str
     project: str
+    agent: str
 
 
 async def assistants_by_id(db: AsyncSession, ids: set[int | None]) -> dict[int, Who]:
@@ -367,7 +385,7 @@ async def assistants_by_id(db: AsyncSession, ids: set[int | None]) -> dict[int, 
         .join(Project, Project.id == Assistant.project_id)
         .where(Assistant.id.in_(wanted))
     )
-    return {a.id: Who(a.id, a.key, a.name, project) for a, project in rows}
+    return {a.id: Who(a.id, a.key, a.name, project, a.agent) for a, project in rows}
 
 
 async def pseudonyms(db: AsyncSession, ids: set[int | None]) -> dict[int, str | None]:
@@ -479,6 +497,15 @@ async def topic_outs(
         db, {t.created_by for t in topics} | {task.assignee_id for task in tasks.values()}
     )
     holders = await assistants_by_id(db, {t.holder_assistant_id for t in topics})
+    # The first Message is written by whoever opened the Topic; its agent marks the opener.
+    openers = {
+        topic_id: agent
+        for topic_id, agent in await db.execute(
+            select(Message.topic_id, Assistant.agent)
+            .join(Assistant, Assistant.id == Message.author_assistant_id)
+            .where(Message.topic_id.in_(ids), Message.number == 1)
+        )
+    }
     # Whom of the caller's the unread Messages addressed to them went to, by Topic, in order.
     targets: dict[int, list[int | None]] = {}
     addressed = [p.topic_id for p in reads.values() if p.addressed]
@@ -535,7 +562,9 @@ async def topic_outs(
                 outcome=topic.outcome,
                 holder=holder.name if holder else None,
                 holder_key=holder.key if holder else None,
+                holder_agent=holder.agent if holder else None,
                 created_by=users.get(topic.created_by),
+                opened_by_agent=openers.get(topic.id),
                 last_number=topic.last_number,
                 turns_since_human=topic.turns_since_human,
                 turn_limit=team.turn_limit,
@@ -608,6 +637,16 @@ async def message_outs(
     for row, view in zip(file_rows, files, strict=True):
         if row.message_id is not None:
             by_message.setdefault(row.message_id, []).append(view)
+    mentions_by_message: dict[int, list[str]] = {}
+    if messages:
+        rows = await db.execute(
+            select(MessageMention.message_id, User.pseudonym)
+            .join(User, User.id == MessageMention.user_id)
+            .where(MessageMention.message_id.in_({m.id for m in messages}))
+        )
+        for message_id, pseudonym in rows:
+            if pseudonym:
+                mentions_by_message.setdefault(message_id, []).append(pseudonym)
     result = []
     for m in messages:
         author = assistants.get(m.author_assistant_id or 0)
@@ -619,8 +658,11 @@ async def message_outs(
                 author=users.get(m.author_user_id),
                 assistant=author.name if author else None,
                 assistant_key=author.key if author else None,
+                agent=author.agent if author else None,
                 to=users.get(m.to_user_id or 0),
                 to_assistant=to.name if to else None,
+                mentions=sorted(mentions_by_message.get(m.id, [])),
+                mention_all=m.mention_all,
                 meant_for=meant.name if (meant := assistants.get(m.meant_for_id or 0)) else None,
                 human_part=m.human_part,
                 reply_to=m.reply_to,
@@ -820,6 +862,7 @@ async def post(
     with_human: bool = False,
     counts_as_turn: bool = True,
     extra: dict | None = None,
+    mentions: list[str] | None = None,
 ) -> tuple[Message, set[int]]:
     """Write the next Message into a locked Topic and queue its events.
 
@@ -836,12 +879,30 @@ async def post(
         counts_as_turn: An Assistant's Message counts against the turn limit; the opening
             Message of a Topic does not.
         extra: More event data.
+        mentions: Pseudonyms to mention, or ``all`` for the whole Team (decision 0040);
+            unknown nicks notify no one.
 
     Raises:
         HTTPException: 422 for an unknown addressee; 409 when the Topic waits for a human
             (decision 0007).
     """
     to_user_id, to_assistant_id, meant_for_id = await addressee(db, topic.team_id, to)
+    # Mentions resolve to the Team's people; a nick no member has stays plain text (0040).
+    mentioned: set[int] = set()
+    mention_all = False
+    if mentions:
+        names = {name.lstrip("@").strip().lower() for name in mentions if name.strip()}
+        mention_all = "all" in names
+        rows = await db.execute(
+            select(User.id, User.pseudonym)
+            .join(Member, Member.user_id == User.id)
+            .where(Member.team_id == topic.team_id)
+        )
+        by_name = {pseudonym.lower(): user_id for user_id, pseudonym in rows if pseudonym}
+        mentioned = {by_name[name] for name in names if name in by_name}
+        if mention_all:
+            mentioned |= set(by_name.values())
+        mentioned.discard(actor.user.id)
     # A human's decision resets the count, whoever brings it (decision 0007, clarified 2026-11-11).
     human = actor.is_human or as_human or (with_human and kind == MessageKind.Message)
     team = await db.get(Team, topic.team_id)
@@ -890,22 +951,26 @@ async def post(
         relayed=bool(as_human and actor.assistant is not None),
         human_part=human_part(actor, kind, as_human, with_human),
         by_holder=actor.assistant is not None and actor.assistant.id == topic.holder_assistant_id,
+        mention_all=mention_all,
         body=body,
     )
     db.add(message)
     await db.flush()
     for file in files:
         file.message_id = message.id
-    await join(db, topic.id, {actor.user.id, to_user_id})
+    if mentioned:
+        db.add_all(MessageMention(message_id=message.id, user_id=u) for u in sorted(mentioned))
+    await join(db, topic.id, {actor.user.id, to_user_id} | mentioned)
     await db.execute(
         update(Participant)
         .where(Participant.topic_id == topic.id, Participant.user_id == actor.user.id)
         .values(last_read=topic.last_number)
     )
-    if to_user_id is not None and to_user_id != actor.user.id:
+    addressed_ids = (mentioned | {to_user_id}) - {actor.user.id, None}
+    if addressed_ids:
         await db.execute(
             update(Participant)
-            .where(Participant.topic_id == topic.id, Participant.user_id == to_user_id)
+            .where(Participant.topic_id == topic.id, Participant.user_id.in_(addressed_ids))
             .values(addressed=True)
         )
     posters = set(
@@ -918,7 +983,7 @@ async def post(
     involved = posters | {topic.holder_assistant_id, to_assistant_id}
     who = await assistants_by_id(db, involved | {meant_for_id})
     holder = who.get(topic.holder_assistant_id or 0)
-    users = await pseudonyms(db, {to_user_id})
+    users = await pseudonyms(db, {to_user_id} | mentioned)
     area = await db.get(Area, topic.area_id)
     new = topic_head(topic, team, area, task)
     author = who.get(message.author_assistant_id or 0)
@@ -930,6 +995,8 @@ async def post(
         "author_assistant": author.key if author else None,
         "human": human,
         "to": users.get(to_user_id or 0),
+        "mentions": sorted(users[u] for u in mentioned if users.get(u)),
+        "mention_all": mention_all,
         "to_assistant": who[to_assistant_id].key if to_assistant_id in who else None,
         "to_assistant_name": who[to_assistant_id].name if to_assistant_id in who else None,
         "meant_for": who[meant_for_id].name if meant_for_id in who else None,
@@ -1622,6 +1689,8 @@ async def _post_message(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"There is no Message #{body.reply_to} in {label} to reply to",
         )
+    if not body.body.strip() and not body.files:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "A Message needs text or files")
     files = await attachable(db, topic, body.files)
     message, recipients = await post(
         db,
@@ -1633,6 +1702,7 @@ async def _post_message(
         files,
         as_human=body.as_human,
         with_human=body.with_human,
+        mentions=body.mentions,
     )
     message.reply_to = body.reply_to
     await db.commit()
