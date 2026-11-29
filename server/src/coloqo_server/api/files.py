@@ -289,6 +289,10 @@ async def delete_file(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such file")
     if file.uploaded_by != actor.user.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the uploader deletes a file")
+    # Attaching locks the Topic; take the same lock and re-read the file, so a concurrent
+    # attach commits first and its file is not deleted out of its Message.
+    await db.scalar(select(Topic).where(Topic.id == file.topic_id).with_for_update())
+    await db.refresh(file)
     if file.message_id is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "The file is attached to a Message")
     path = _path(Path(request.app.state.settings.files_dir), file, file.team_id)

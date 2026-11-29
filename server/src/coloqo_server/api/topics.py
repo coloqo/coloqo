@@ -1677,8 +1677,9 @@ async def _post_message(
     Raises:
         HTTPException: 404 when there is no such Topic; 403 when the caller may not write
             there (decision 0020); 410 for a deleted Topic; 409 ``turn_limit`` when the Topic
-            waits for a human; 422 for an unknown addressee, foreign files or a ``reply_to``
-            that is not an earlier Message of the Topic.
+            waits for a human; 422 for an unknown addressee, foreign files, a ``reply_to``
+            that is not an earlier Message of the Topic, or a Message with neither text
+            nor files.
     """
     topic, found = await topic_for(db, team, number, actor, kind, lock=True, write=True)
     label = f"{found.slug}/{label_of(topic, await task_number(db, topic))}"
@@ -1735,8 +1736,9 @@ async def post_message(
         HTTPException: 404 when there is no such Topic; 403 when the caller may not write
             there (decision 0020); 410 for a deleted Topic; 409 ``number_taken`` with the
             unread Messages when the number is not next, or ``turn_limit`` when the Topic
-            waits for a human; 422 for an unknown addressee, foreign files or a ``reply_to``
-            that is not an earlier Message of the Topic.
+            waits for a human; 422 for an unknown addressee, foreign files, a ``reply_to``
+            that is not an earlier Message of the Topic, or a Message with neither text
+            nor files.
     """
     return await _post_message(request, db, actor, team, number, path_kind(actor), body)
 
@@ -1763,8 +1765,8 @@ async def post_task_message(
         HTTPException: 404 when there is no such task or it has no Topic yet; 403 when the
             caller may not write there (decision 0020); 409 ``number_taken`` with the unread
             Messages when the number is not next, or ``turn_limit`` when the Topic waits for a
-            human; 422 for an unknown addressee, foreign files or a ``reply_to`` that is not an
-            earlier Message of the Topic.
+            human; 422 for an unknown addressee, foreign files, a ``reply_to`` that is not an
+            earlier Message of the Topic, or a Message with neither text nor files.
     """
     return await _post_message(request, db, actor, team, number, "task", body)
 
