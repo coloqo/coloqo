@@ -2509,6 +2509,9 @@ export interface components {
          *     Attributes:
          *         column: The index of the column it stands in.
          *         promise: The nearest promise above it.
+         *         parent_title: Its parent task's title, for the ghost of a parent who stands in another
+         *             column or is not on the board (decision 0038); ``None`` when the parent is a
+         *             promise or absent.
          *         move: Whose move it is: ``assistant``, ``human`` (its human), ``person`` (another
          *             person of the Team), ``external``; ``None`` when nothing tells (decision 0033).
          *         move_who: Who: the Assistant's name, a pseudonym, or what is awaited.
@@ -2558,6 +2561,8 @@ export interface components {
             outcome: string;
             /** Parent */
             parent: number | null;
+            /** Parent Title */
+            parent_title?: string | null;
             /** Period End */
             period_end?: string | null;
             /** Period Start */

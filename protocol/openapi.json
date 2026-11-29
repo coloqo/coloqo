@@ -398,7 +398,7 @@
         "type": "object"
       },
       "Card": {
-        "description": "A task on the board.\n\nAttributes:\n    column: The index of the column it stands in.\n    promise: The nearest promise above it.\n    move: Whose move it is: ``assistant``, ``human`` (its human), ``person`` (another\n        person of the Team), ``external``; ``None`` when nothing tells (decision 0033).\n    move_who: Who: the Assistant's name, a pseudonym, or what is awaited.\n    move_since: Since when, if known.",
+        "description": "A task on the board.\n\nAttributes:\n    column: The index of the column it stands in.\n    promise: The nearest promise above it.\n    parent_title: Its parent task's title, for the ghost of a parent who stands in another\n        column or is not on the board (decision 0038); ``None`` when the parent is a\n        promise or absent.\n    move: Whose move it is: ``assistant``, ``human`` (its human), ``person`` (another\n        person of the Team), ``external``; ``None`` when nothing tells (decision 0033).\n    move_who: Who: the Assistant's name, a pseudonym, or what is awaited.\n    move_since: Since when, if known.",
         "properties": {
           "area": {
             "title": "Area",
@@ -550,6 +550,17 @@
               }
             ],
             "title": "Parent"
+          },
+          "parent_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Title"
           },
           "period_end": {
             "anyOf": [

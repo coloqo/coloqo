@@ -42,7 +42,7 @@ function PromiseNode({ promise, tree, depth }: { promise: Task; tree: Map<number
     <>
       <li style={{ paddingLeft: `${depth * 1.25 + 1}rem` }} className={`flex flex-col gap-1 border-t border-stone-200 py-3 pr-4 dark:border-stone-800 ${finished ? 'opacity-70' : ''}`}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Badge tone={goal ? 'amber' : 'green'}>{goal ? t('promises.goal') : t('task.promise')}</Badge>
+          <Badge tone={goal ? 'maroon' : 'violet'}>{goal ? t('promises.goal') : t('task.promise')}</Badge>
           <Link to={topicPath(promise.team, promise.number, 'task')} className="font-mono text-xs text-stone-500 hover:underline dark:text-stone-400">
             {promise.ref}
           </Link>

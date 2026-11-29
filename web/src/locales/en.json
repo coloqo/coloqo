@@ -441,7 +441,9 @@
     "anyPromise": "Any promise",
     "empty": "Empty.",
     "noneWaiting": "Nothing waits.",
-    "hint": "Drag cards within a column to order them: higher matters more. The assignee's Assistant moves the stage.",
+    "hint": "Drag cards within a column to order them: higher matters more. A task moves with its subtasks; a subtask stays within its group. The assignee's Assistant moves the stage.",
+    "subtask": "Subtask",
+    "ghost": "in another column",
     "move": {
       "assistant": "{{who}}'s move (Assistant)",
       "human": "{{who}}'s move",
