@@ -478,7 +478,9 @@ export function BoardPage() {
                               groupActive ? 'border-emerald-300 dark:border-emerald-700' : 'border-stone-200 dark:border-stone-700'
                             }`}
                           >
-                            {block.subs.map((sub) => renderCard(sub, sub.number))}
+                            {/* A task drops at the block's place, a subtask among its siblings:
+                                the group is atomic, its own rank does not name a place. */}
+                            {block.subs.map((sub) => renderCard(sub, dragged?.subtask ? sub.number : anchor))}
                           </div>
                         </div>
                       )
