@@ -1133,3 +1133,35 @@ def test_opencode_reconnects_after_link(monkeypatch: pytest.MonkeyPatch) -> None
     with pytest.raises(KeyboardInterrupt):
         watch_module.watch(".")
     assert api.sent == [("GET", "/me"), ("GET", "/assistant/k-mine")]
+
+
+def test_watch_resumes_from_service_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A disconnect before any ordinary event must resume at the last advertised cursor."""
+    from coloqo import agents
+
+    attempts: list[dict[str, str]] = []
+
+    class Reconnecting(StreamingApi):
+        def stream(self, method: str, path: str, **kwargs: Any) -> Stream:
+            attempts.append(kwargs["headers"])
+            if len(attempts) == 1:
+                return Stream(["event: ready", 'data: {"last":"acme:10"}', ""])
+            if len(attempts) == 2:
+                return Stream(
+                    [
+                        "event: ready",
+                        'data: {"last":"acme:10"}',
+                        "",
+                        "event: heartbeat",
+                        'data: {"last":"acme:11"}',
+                        "",
+                    ]
+                )
+            raise KeyboardInterrupt
+
+    agents.use(agents.Agent.OpenCode)
+    monkeypatch.setattr(watch_module, "Api", Reconnecting)
+    monkeypatch.setattr(watch_module.time, "sleep", lambda _: None)
+    with pytest.raises(KeyboardInterrupt):
+        watch_module.watch(".")
+    assert attempts == [{}, {"Last-Event-ID": "acme:10"}, {"Last-Event-ID": "acme:11"}]

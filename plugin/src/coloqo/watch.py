@@ -332,6 +332,10 @@ def watch(project_dir: str | None = None) -> None:
                         alive = time.monotonic()
                         if moves is not None and linked:
                             unsent = send_moves(api, unsent + moves.take())
+                    # Service frames have no SSE id. Their cursor is the only resume
+                    # point if the stream breaks before its first ordinary event.
+                    if kind in ("ready", "heartbeat") and isinstance(data.get("last"), str):
+                        last_id = data["last"]
                     if kind == "ready":
                         line = restored(
                             linked, time.monotonic() - broken_since if broken_since else None
