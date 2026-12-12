@@ -112,7 +112,7 @@ def test_the_briefing_names_the_agent_s_focus_skill() -> None:
         agents.use(agent)
         named.append(agents.skill("focus"))
 
-    assert named == ["/coloqo:focus", "$coloqo-focus", "/coloqo-focus"]
+    assert named == ["/coloqo:focus", "$coloqo-focus", "/coloqo-focus", "/coloqo-focus"]
 
 
 def test_the_mcp_server_notes_the_session_a_tool_call_names() -> None:
@@ -505,3 +505,104 @@ def test_a_missing_codex_leaves_nothing_behind(
         install.install(Agent.Codex)
 
     assert not (tmp_path / "codex" / "hooks.json").exists()
+
+
+def test_opencode_install_preserves_user_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """OpenCode loads a server plugin and its own copy of the skill."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    home = tmp_path / "opencode"
+    home.mkdir()
+    config = home / "opencode.jsonc"
+    config.write_text("// keep this\n{}")
+    assert cli.main(["install", "--agent", "opencode"]) == 0
+    plugin = home / "plugins/coloqo.js"
+    script = plugin.read_text()
+    lines = install.install(Agent.OpenCode)
+    assert plugin.read_text() == script
+    assert config.read_text() == "// keep this\n{}"
+    assert not (tmp_path / ".agents").exists()
+    assert f"coloqo@{install.__version__}" in script
+    assert "coloqo-link" in script and "coloqo-focus" in script
+    assert "/coloqo-focus" in (home / "skills/coloqo/SKILL.md").read_text()
+    assert "/hooks" not in str(lines) and "next prompt" not in str(lines)
+
+
+def test_opencode_isolates_concurrent_mcp_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A shared MCP process must never borrow a different session's identity."""
+    from types import SimpleNamespace
+
+    agents.use(Agent.OpenCode)
+    monkeypatch.setattr(mcp_server, "Api", FakeApi)
+
+    async def handler(ctx: Any) -> str | None:
+        client = mcp_server._client()
+        await asyncio.sleep(0)
+        assert agents.session_id() == ctx.params["_meta"]["ai.opencode/sessionID"]
+        assert mcp_server._client() is client
+        return client.assistant_key
+
+    async def call(session: str) -> str | None:
+        ctx = SimpleNamespace(params={"_meta": {"ai.opencode/sessionID": session}})
+        return await mcp_server.SessionFromMeta()(ctx, handler)
+
+    async def run() -> None:
+        result = await asyncio.gather(call("ses_one"), call("ses_two"))
+        assert result == ["key-ses_one", "key-ses_two"]
+        assert agents.session_id() is None
+        with pytest.raises(mcp_server.ToolError, match="Missing OpenCode"):
+            await call("../ses_one")
+
+    asyncio.run(run())
+
+
+def test_opencode_queues_live_events(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Run the installed plugin in a stub OpenCode server with two concurrent chats."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("OpenCode plugin test needs Node.js")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    install.install_opencode()
+    script = tmp_path / "coloqo.mjs"
+    (tmp_path / "opencode/plugins/coloqo.js").rename(script)
+    subprocess.run([node, Path(__file__).with_name("opencode.mjs"), script], check=True, timeout=10)
+
+
+def test_opencode_rechecks_queued_events(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Recheck the current Team and focus, even for restoration notices and multiline text."""
+    from coloqo import focus, watch
+
+    agents.use(Agent.OpenCode)
+    monkeypatch.setattr(focus, "config_dir", lambda: tmp_path)
+    session = "ses_chat"
+    me = watch.Me("alice", "key-ses_chat", "project")
+
+    class Briefing(FakeApi):
+        def request(self, method: str, path: str, **kwargs: Any) -> Any:
+            assert path == "/briefing"
+            return {"team": self.team, "text": "Updated"}
+
+    monkeypatch.setattr(hooks, "Api", Briefing)
+    watch.notify("T-1\nsecond line", "message", {"author": "bob"}, me, "acme")
+    watch.notify("T-2", "message", {"author": "bob"}, me, "other")
+    watch.notify("restored", "restored", {}, me, "acme")
+    frames = capsys.readouterr().out.splitlines()
+    assert len(frames) == 3
+    data = {"session_id": session, "events": [json.loads(line) for line in frames], "refresh": True}
+    monkeypatch.setattr(hooks, "_input", lambda: data)
+    for mode, expected in [
+        ("quiet", []),
+        ("people: carol", []),
+        ("people: bob", ["T-1\nsecond line"]),
+        ("all", ["T-1\nsecond line", "restored"]),
+    ]:
+        focus.save(focus.parse(mode), session)
+        hooks.session_start()
+        assert json.loads(capsys.readouterr().out)["lines"] == expected

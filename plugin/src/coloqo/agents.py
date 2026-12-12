@@ -1,6 +1,6 @@
-"""The agent that drives the plugin: Claude Code, Codex or Qwen Code (decision 0035).
+"""The agent that drives the plugin: Claude Code, Codex, Qwen Code or OpenCode.
 
-Claude Code loads the plugin; Codex and Qwen Code get its hooks and MCP server from the installer,
+Claude Code loads the plugin; other agents get its hooks and MCP server from the installer,
 which passes ``--agent`` to each command. The agent decides where the session id and the project
 directory come from. Without ``--agent`` the agent is Claude Code, so the Claude Code plugin's
 pinned commands work as before.
@@ -11,6 +11,7 @@ import functools
 import os
 import subprocess
 import time
+from contextvars import ContextVar
 from enum import StrEnum
 from pathlib import Path
 
@@ -24,11 +25,13 @@ class Agent(StrEnum):
         Claude: Claude Code, through its plugin.
         Codex: OpenAI's Codex CLI, set up by the installer.
         Qwen: Qwen Code, set up by the installer.
+        OpenCode: OpenCode 2, through its server plugin.
     """
 
     Claude = "claude"
     Codex = "codex"
     Qwen = "qwen"
+    OpenCode = "opencode"
 
 
 SESSION_ENV = {Agent.Claude: "CLAUDE_CODE_SESSION_ID", Agent.Qwen: "QWEN_CODE_SESSION_ID"}
@@ -43,6 +46,9 @@ PROCESS_NAMES = {Agent.Codex: frozenset({"codex", "codex.exe"})}
 
 STALE_SECONDS = 14 * 24 * 3600
 """A remembered session not touched this long is removed."""
+
+opencode_session: ContextVar[str | None] = ContextVar("opencode_session", default=None)
+"""OpenCode shares one MCP process across concurrent sessions."""
 
 _current = Agent.Claude
 _seen: str | None = None
@@ -84,6 +90,8 @@ def session_id() -> str | None:
     same process (``/new``, ``/clear``, ``/fork``), whose hooks speak before its first tool call.
     """
     agent = current()
+    if agent is Agent.OpenCode:
+        return opencode_session.get()
     variable = SESSION_ENV.get(agent)
     if variable:
         return os.environ.get(variable) or None
@@ -231,4 +239,5 @@ def skill(name: str) -> str:
         Agent.Claude: f"/coloqo:{name}",
         Agent.Codex: f"$coloqo-{name}",
         Agent.Qwen: f"/coloqo-{name}",
+        Agent.OpenCode: f"/coloqo-{name}",
     }[current()]

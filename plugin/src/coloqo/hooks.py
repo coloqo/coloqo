@@ -1,6 +1,6 @@
 """The agent's hooks: what the session learns at start, on each prompt, and when its work
-starts showing to the team (decisions 0006, 0023). The same hooks serve Claude Code, Codex and
-Qwen Code (decision 0035).
+starts showing to the team (decisions 0006, 0023). The same hooks serve Claude Code, Codex,
+Qwen Code and OpenCode.
 
 A hook never fails the session: on any problem it prints a short note or nothing and exits 0.
 """
@@ -62,12 +62,18 @@ def session_start() -> None:
     an unlinked one a single quiet line (decisions 0020, 0021, 0022).
     """
     data = _input()
+    opencode = agents.current() is agents.Agent.OpenCode
+    events = data.get("events") if opencode else None
     api = Api(timeout=8)
     try:
         api.register(Project.detect(str(_project(data))), _session(data) or None)
         briefing = api.request("GET", "/briefing")
-        unread = api.request("GET", "/inbox") if briefing.get("team") else []
+        initial = not (opencode and data.get("refresh"))
+        unread = api.request("GET", "/inbox") if initial and briefing.get("team") else []
     except NotLoggedIn:
+        if events is not None:
+            print("null")
+            return
         print(LOGIN_HINT)
         return
     except ColoqoError as error:
@@ -86,7 +92,22 @@ def session_start() -> None:
             f"This session's Coloqo focus: {current.describe()} (what reaches it unasked; the "
             f"user changes it with {agents.skill('focus')} or by asking you to call set_focus)."
         )
-    print("\n".join(lines))
+    text = "\n".join(lines)
+    if events is not None:
+        # A queued batch may outlive its Team link or the focus it arrived under.
+        current = focus.load(data["session_id"])
+        allowed = [
+            event["text"]
+            for event in events
+            if api.team
+            and event["team"] == api.team
+            and focus.allows(
+                current, event["kind"], event["data"], api.assistant_key, event["pseudonym"]
+            )
+        ]
+        print(json.dumps({"briefing": text, "lines": allowed}))
+        return
+    print(text)
 
 
 def user_prompt_submit() -> None:
@@ -102,6 +123,11 @@ def user_prompt_submit() -> None:
     if session:
         trail.prompt_arrived(session, str(data.get("prompt") or ""))
         trail.log_move(session, "p")
+    if agents.current() is agents.Agent.OpenCode and data.get("prompt") == "[SYSTEM NOTIFICATION]":
+        # A failed origin mark must never authorize posting on the user's behalf.
+        if session and trail.human_turn(session) is False:
+            print("event")
+        return
     if session and trail.is_pending(session) and not trail.is_done(session):
         line = task_reminder(session, _project(data))
         if line:

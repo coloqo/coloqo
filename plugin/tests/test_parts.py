@@ -1109,3 +1109,59 @@ def test_an_assistant_drafts_a_plan(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert "off-plan · drops: not named" in text
     assert "postponed: in favour of T-4 · from «October»" in text
+
+
+def test_opencode_reconnects_after_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stream opened before linking has an empty scope until it reconnects."""
+    from coloqo import agents
+
+    class Linked(StreamingApi):
+        def request(self, method: str, path: str) -> dict[str, Any]:
+            return {**super().request(method, path), "team": "acme"}
+
+    agents.use(agents.Agent.OpenCode)
+    api = Linked(10)
+    api.team = None
+    clock = itertools.count(0.0, 8.0)
+    monkeypatch.setattr(watch_module, "Api", lambda timeout: api)
+    monkeypatch.setattr(watch_module.time, "monotonic", lambda: next(clock))
+
+    def stop(delay: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(watch_module.time, "sleep", stop)
+    with pytest.raises(KeyboardInterrupt):
+        watch_module.watch(".")
+    assert api.sent == [("GET", "/me"), ("GET", "/assistant/k-mine")]
+
+
+def test_watch_resumes_from_service_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A disconnect before any ordinary event must resume at the last advertised cursor."""
+    from coloqo import agents
+
+    attempts: list[dict[str, str]] = []
+
+    class Reconnecting(StreamingApi):
+        def stream(self, method: str, path: str, **kwargs: Any) -> Stream:
+            attempts.append(kwargs["headers"])
+            if len(attempts) == 1:
+                return Stream(["event: ready", 'data: {"last":"acme:10"}', ""])
+            if len(attempts) == 2:
+                return Stream(
+                    [
+                        "event: ready",
+                        'data: {"last":"acme:10"}',
+                        "",
+                        "event: heartbeat",
+                        'data: {"last":"acme:11"}',
+                        "",
+                    ]
+                )
+            raise KeyboardInterrupt
+
+    agents.use(agents.Agent.OpenCode)
+    monkeypatch.setattr(watch_module, "Api", Reconnecting)
+    monkeypatch.setattr(watch_module.time, "sleep", lambda _: None)
+    with pytest.raises(KeyboardInterrupt):
+        watch_module.watch(".")
+    assert attempts == [{}, {"Last-Event-ID": "acme:10"}, {"Last-Event-ID": "acme:11"}]

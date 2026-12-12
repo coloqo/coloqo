@@ -19,13 +19,13 @@ const PLUGIN_OLD = '/plugin install coloqo@coloqo'
 const MARKETPLACE_ADD_CLI = 'claude plugin marketplace add coloqo/coloqo'
 const PLUGIN_CLI = 'claude plugin install coloqo@coloqo'
 const STATUS = 'uvx coloqo status'
-const AGENTS: Agent[] = ['claude', 'codex', 'qwen']
+const AGENTS: Agent[] = ['claude', 'codex', 'qwen', 'opencode']
 
-/** The installer's command for Codex or Qwen Code (decision 0035). */
+/** The installer's command for agents outside Claude Code (decision 0035). */
 const install = (agent: Agent) => `uvx coloqo install --agent ${agent}`
 
 /** How the user invokes Coloqo's link command in the agent. */
-const LINK_SKILL: Record<Agent, string> = { claude: '/coloqo:link', codex: '$coloqo-link', qwen: '/coloqo-link' }
+const LINK_SKILL: Record<Agent, string> = { claude: '/coloqo:link', codex: '$coloqo-link', qwen: '/coloqo-link', opencode: '/coloqo-link' }
 
 type StepId = 'uv' | 'login' | 'plugin' | 'works'
 
@@ -61,6 +61,11 @@ const STEPS: { id: StepId; agent: (server: string, agent: Agent) => string[] }[]
             `Install the Claude Code plugin: \`${MARKETPLACE_ADD_CLI}\`, then \`${PLUGIN_CLI}\`.`,
             'Then tell me to turn on auto-update for the `coloqo` marketplace once, in `/plugin` → Marketplaces, and to restart Claude Code in the project.',
           ]
+        : agent === 'opencode'
+        ? [
+            `Install the OpenCode 2 server plugin with \`${install(agent)}\` and ask me to restart OpenCode.`,
+            'Tell me that notifications can start a background turn and /coloqo-focus quiet mutes them.',
+          ]
         : [
             `Set Coloqo up for ${AGENT_NAMES[agent]}: \`${install(agent)}\`. It writes the hooks, the MCP server and the skills into ${AGENT_NAMES[agent]}'s user settings. If your sandbox stops it (no network, or settings outside the project), give me the command to run in a terminal.`,
             `Then tell me to approve the hooks${agent === 'qwen' ? ' and the MCP server' : ''} in \`/hooks\` when ${AGENT_NAMES[agent]} asks, and to restart it.`,
@@ -71,7 +76,7 @@ const STEPS: { id: StepId; agent: (server: string, agent: Agent) => string[] }[]
     agent: (_, agent) => [
       `Check the result: \`${STATUS}\` says who this computer is logged in as.`,
       `After the restart, each ${AGENT_NAMES[agent]} session is an assistant of mine in Coloqo. Link the project to its Team when I ask, with the coloqo link_project tool.`,
-      ...(agent === 'claude' ? [] : ['New Coloqo messages reach me at the next prompt, not by themselves.']),
+      ...(agent === 'claude' || agent === 'opencode' ? [] : ['New Coloqo messages reach me at the next prompt, not by themselves.']),
     ],
   },
 ]
@@ -79,7 +84,7 @@ const STEPS: { id: StepId; agent: (server: string, agent: Agent) => string[] }[]
 /** The instruction for an AI, in Markdown: the same steps, written for an agent to run. */
 function agentInstruction(server: string, agent: Agent): string {
   const name = AGENT_NAMES[agent]
-  const mine = agent === 'claude' ? 'turn on auto-update, restart Claude Code' : `approve the hooks in /hooks, restart ${name}`
+  const mine = agent === 'claude' ? 'turn on auto-update, restart Claude Code' : agent === 'opencode' ? 'restart OpenCode' : `approve the hooks in /hooks, restart ${name}`
   const lines = [
     '# Connect me to Coloqo',
     '',
@@ -141,7 +146,7 @@ export function ConnectPage({ me }: { me: Me }) {
   const { t } = useTranslation()
   const [params, setParams] = useSearchParams()
   const chosen = params.get('agent')
-  const agent: Agent = chosen === 'codex' || chosen === 'qwen' ? chosen : 'claude'
+  const agent: Agent = AGENTS.find((option) => option === chosen) ?? 'claude'
   const name = AGENT_NAMES[agent]
   const server = window.location.origin
   const number = (id: StepId) => STEPS.findIndex((step) => step.id === id) + 1
@@ -201,6 +206,12 @@ export function ConnectPage({ me }: { me: Me }) {
                 <p className={muted}>{t('connect.plugin.autoUpdate')}</p>
                 <p className={muted}>{t('connect.plugin.restart')}</p>
               </Step>
+            ) : agent === 'opencode' ? (
+              <Step number={number('plugin')} title={t('connect.installer.title', { agent: 'OpenCode 2' })}>
+                <p className={muted}>{t('connect.installer.openCode')}</p>
+                <CommandLine command={install(agent)} />
+                <p className={muted}>{t('connect.installer.restartOpenCode')}</p>
+              </Step>
             ) : (
               <Step number={number('plugin')} title={t('connect.installer.title', { agent: name })}>
                 <p className={muted}>{t('connect.installer.lead', { agent: name })}</p>
@@ -221,7 +232,7 @@ export function ConnectPage({ me }: { me: Me }) {
               </p>
               <p className={muted}>{t('connect.works.tools')}</p>
               <p className={muted}>
-                {agent === 'claude' ? t('connect.works.live') : t('connect.works.atPrompt', { link: LINK_SKILL[agent] })}
+                {agent === 'claude' ? t('connect.works.live') : t(agent === 'opencode' ? 'connect.works.openCode' : 'connect.works.atPrompt', { link: LINK_SKILL[agent] })}
               </p>
             </Step>
           </ol>

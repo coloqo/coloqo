@@ -1706,8 +1706,8 @@ export interface paths {
          *         HTTPException: 404 when there is no such task or it has no Topic yet; 403 when the
          *             caller may not write there (decision 0020); 409 ``number_taken`` with the unread
          *             Messages when the number is not next, or ``turn_limit`` when the Topic waits for a
-         *             human; 422 for an unknown addressee, foreign files or a ``reply_to`` that is not an
-         *             earlier Message of the Topic.
+         *             human; 422 for an unknown addressee, foreign files, a ``reply_to`` that is not an
+         *             earlier Message of the Topic, or a Message with neither text nor files.
          */
         post: operations["post_task_message_api_team__team__task__number__message_post"];
         delete?: never;
@@ -2156,8 +2156,9 @@ export interface paths {
          *         HTTPException: 404 when there is no such Topic; 403 when the caller may not write
          *             there (decision 0020); 410 for a deleted Topic; 409 ``number_taken`` with the
          *             unread Messages when the number is not next, or ``turn_limit`` when the Topic
-         *             waits for a human; 422 for an unknown addressee, foreign files or a ``reply_to``
-         *             that is not an earlier Message of the Topic.
+         *             waits for a human; 422 for an unknown addressee, foreign files, a ``reply_to``
+         *             that is not an earlier Message of the Topic, or a Message with neither text
+         *             nor files.
          */
         post: operations["post_message_api_team__team__topic__number__message_post"];
         delete?: never;
@@ -2417,7 +2418,7 @@ export interface components {
          *         last_seen_at: Its last request.
          *         online: Its session runs now (decision 0029).
          *         session_id: The agent's session id; only its owner gets it.
-         *         agent: The agent its session runs in: ``claude``, ``codex`` or ``qwen`` (decision 0035).
+         *         agent: The agent its session runs in: ``claude``, ``codex``, ``qwen`` or ``opencode``.
          */
         AssistantOut: {
             /**
@@ -2425,7 +2426,7 @@ export interface components {
              * @default claude
              * @enum {string}
              */
-            agent?: "claude" | "codex" | "qwen";
+            agent?: "claude" | "codex" | "qwen" | "opencode";
             /** Key */
             key: string;
             /** Last Seen At */
@@ -3068,7 +3069,7 @@ export interface components {
          *         author: Pseudonym of the User on whose behalf it is written.
          *         assistant: Name of the Assistant that wrote it; ``None`` when the human wrote it.
          *         assistant_key: Its key.
-         *         agent: The agent its session runs in: ``claude``, ``codex`` or ``qwen`` (0035).
+         *         agent: The agent its session runs in: ``claude``, ``codex``, ``qwen`` or ``opencode``.
          *         to: Pseudonym of the addressee; ``None`` for everyone in the Topic.
          *         to_assistant: Name of the addressed Assistant, if a specific one.
          *         mentions: Pseudonyms of the people the Message mentions (decision 0040).
@@ -3086,7 +3087,7 @@ export interface components {
          */
         MessageOut: {
             /** Agent */
-            agent?: ("claude" | "codex" | "qwen") | null;
+            agent?: ("claude" | "codex" | "qwen" | "opencode") | null;
             /** Assistant */
             assistant: string | null;
             /** Assistant Key */
@@ -4105,7 +4106,7 @@ export interface components {
             /** Holder */
             holder: string | null;
             /** Holder Agent */
-            holder_agent?: ("claude" | "codex" | "qwen") | null;
+            holder_agent?: ("claude" | "codex" | "qwen" | "opencode") | null;
             /** Holder Key */
             holder_key: string | null;
             /** Issue */
@@ -4123,7 +4124,7 @@ export interface components {
             /** Number */
             number: number;
             /** Opened By Agent */
-            opened_by_agent?: ("claude" | "codex" | "qwen") | null;
+            opened_by_agent?: ("claude" | "codex" | "qwen" | "opencode") | null;
             /** Outcome */
             outcome: string;
             /** Ref */
@@ -4214,7 +4215,7 @@ export interface components {
          *         outcome: How it was settled.
          *         holder: Name of the holding Assistant.
          *         holder_key: Its key.
-         *         holder_agent: The agent its session runs in: ``claude``, ``codex`` or ``qwen`` (0035).
+         *         holder_agent: The holder's agent: ``claude``, ``codex``, ``qwen`` or ``opencode``.
          *         created_by: Pseudonym of whoever opened it.
          *         opened_by_agent: When an Assistant opened it, the agent its session runs in (0035);
          *             the first Message is the opener's.
@@ -4263,7 +4264,7 @@ export interface components {
             /** Holder */
             holder: string | null;
             /** Holder Agent */
-            holder_agent?: ("claude" | "codex" | "qwen") | null;
+            holder_agent?: ("claude" | "codex" | "qwen" | "opencode") | null;
             /** Holder Key */
             holder_key: string | null;
             /** Issue */
@@ -4279,7 +4280,7 @@ export interface components {
             /** Number */
             number: number;
             /** Opened By Agent */
-            opened_by_agent?: ("claude" | "codex" | "qwen") | null;
+            opened_by_agent?: ("claude" | "codex" | "qwen" | "opencode") | null;
             /** Outcome */
             outcome: string;
             /** Ref */

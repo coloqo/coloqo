@@ -57,8 +57,8 @@ class Actor:
         assistant: The Assistant, when the plugin names one in ``X-Coloqo-Assistant``.
         project: The Assistant's project, which holds the Team link (decision 0024).
         plugin: The plugin's version from ``X-Coloqo-Plugin``, as numbers; ``None`` for the web.
-        agent: The agent driving the plugin, from ``X-Coloqo-Agent``: ``claude``, ``codex`` or
-            ``qwen`` (decision 0035); ``claude`` when the plugin does not say, as before 0.10.0.
+        agent: The agent driving the plugin, from ``X-Coloqo-Agent``: ``claude``, ``codex``,
+            ``qwen`` or ``opencode``; ``claude`` when the plugin does not say, as before 0.10.0.
     """
 
     user: User
@@ -84,7 +84,7 @@ class Actor:
         return self.project.team_id if self.project else None
 
 
-AGENTS = frozenset({"claude", "codex", "qwen"})
+AGENTS = frozenset({"claude", "codex", "qwen", "opencode"})
 """Agents the plugin runs under (decision 0035)."""
 
 

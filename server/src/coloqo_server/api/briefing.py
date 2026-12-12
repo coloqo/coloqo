@@ -138,7 +138,7 @@ In an MR or a tracker write the full link, {url}/team/{slug}/topic/12."""
 def update_hint(request: Request, actor: Actor) -> str | None:
     """Return the line telling an outdated session to update its plugin (decision 0027).
 
-    Claude Code updates the plugin through its marketplace; Codex and Qwen Code by the installer
+    Claude Code updates the plugin through its marketplace; other agents by the installer
     of the new version, whose changed hooks the user approves (decision 0035).
 
     Args:
@@ -152,13 +152,17 @@ def update_hint(request: Request, actor: Actor) -> str | None:
         f"Coloqo: this session's plugin is {version_text(actor.plugin)}, the latest is "
         f"{version_text(latest)}."
     )
-    if actor.agent in ("codex", "qwen"):
+    if actor.agent in ("codex", "qwen", "opencode"):
+        restart = (
+            "restart OpenCode"
+            if actor.agent == "opencode"
+            else "approve the changed hooks in /hooks and restart the session"
+        )
         return (
             f"{versions} Update it now, on your own: run `uvx coloqo@{version_text(latest)} "
             f"install --agent {actor.agent}` in the shell; if the sandbox stops it (no network, "
             "or the agent's settings outside the project), ask your user to run it in a "
-            "terminal. Then tell your user in one line to approve the changed hooks in /hooks "
-            "and restart the session: the new version works from then."
+            f"terminal. Then tell your user in one line to {restart}."
         )
     return (
         f"{versions} Update it now, on your own: run `claude plugin marketplace update coloqo` "

@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from coloqo import focus, trail
+from coloqo import agents, focus, trail
 from coloqo.api import Api, ColoqoError, NotLoggedIn, Project, session_id
 from coloqo.hooks import LOGIN_HINT
 
@@ -79,6 +79,22 @@ class Me:
     pseudonym: str | None
     assistant: str
     project: str | None
+
+
+def notify(line: str, kind: str, data: dict[str, Any], me: Me, team: str | None) -> None:
+    """Frame one OpenCode notification, keeping the fields needed to recheck its focus."""
+    if agents.current() is agents.Agent.OpenCode:
+        fields = ("assistants", "holder", "from", "to_assistant", "assignee", "previous", "author")
+        event = {
+            "text": line,
+            "team": team,
+            "kind": kind,
+            "data": {key: data[key] for key in fields if key in data},
+            "pseudonym": me.pseudonym,
+        }
+        say(json.dumps(event))
+    else:
+        say(line)
 
 
 def describe(kind: str, data: dict[str, Any], me: Me) -> str | None:
@@ -304,24 +320,39 @@ def watch(project_dir: str | None = None) -> None:
                 for event_id, kind, data in frames(stream.iter_lines()):
                     if time.monotonic() - alive >= ALIVE_SECONDS:
                         # The heartbeat comes every 15 s, so this runs at each one.
-                        api.request("GET", f"/assistant/{me.assistant}")
+                        current = api.request("GET", f"/assistant/{me.assistant}")
+                        # The server fixes the set of Teams at stream creation.
+                        if (
+                            agents.current() is agents.Agent.OpenCode
+                            and current["team"] != api.team
+                        ):
+                            last_id, delay = None, 1.0
+                            project = Project.detect(project_dir)
+                            break
                         alive = time.monotonic()
                         if moves is not None and linked:
                             unsent = send_moves(api, unsent + moves.take())
+                    # Service frames have no SSE id. Their cursor is the only resume
+                    # point if the stream breaks before its first ordinary event.
+                    if kind in ("ready", "heartbeat") and isinstance(data.get("last"), str):
+                        last_id = data["last"]
                     if kind == "ready":
                         line = restored(
                             linked, time.monotonic() - broken_since if broken_since else None
                         )
                         if line:
-                            say(line)
+                            notify(line, "restored", {}, me, api.team)
                         broken_since, delay, hinted = None, 1.0, False
                         continue
                     if event_id:
                         last_id = event_id
                     line = deliver(kind, data, me)
                     if line:
-                        say(line)
+                        notify(line, kind, data, me, api.team)
         except NotLoggedIn:
+            if agents.current() is agents.Agent.OpenCode:
+                # The briefing already carries the login hint. Never wake a model for it.
+                return
             if not hinted:
                 say(LOGIN_HINT)
                 hinted = True
