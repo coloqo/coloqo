@@ -20,6 +20,8 @@ const OWN_LINE = new Set([
   'plan_dropped',
   'plan_postponed',
   'plan_resumed',
+  'attached',
+  'revised',
 ])
 
 /** Whether a timeline entry gets a line of its own in the Topic's feed (decision 0033). */

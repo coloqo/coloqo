@@ -260,6 +260,7 @@
     "title": "Файлы",
     "inMessage": "в Сообщении #{{number}}",
     "notAttached": "не прикреплён",
+    "ofTask": "файл задачи",
     "empty": "Файлов пока нет"
   },
   "images": {
@@ -437,7 +438,12 @@
     "deliveryPlaceholder": "Какую ценность даёт задача, языком бизнеса…",
     "worksFor": "Работает на поставку",
     "workingForIt": "На эту поставку работают:",
-    "subtaskWorksFor": "Подзадача работает на поставку своей задачи:"
+    "subtaskWorksFor": "Подзадача работает на поставку своей задачи:",
+    "reviseOutcome": "Пересмотреть итог",
+    "reviseState": "Новый исход",
+    "reviseDelivered": "Доставлено",
+    "reviseMissed": "Не доставлено",
+    "reviseWithdrawn": "Отозвано"
   },
   "timeline": {
     "created": "задача создана",
@@ -470,7 +476,9 @@
     "planMark": "отметка в плане {{plan}}: {{to}}",
     "planDropped": "выпадает из плана {{plan}}: {{text}}",
     "planPostponed": "отложена в плане {{plan}}: {{reason}}",
-    "planResumed": "больше не отложена в плане {{plan}}"
+    "planResumed": "больше не отложена в плане {{plan}}",
+    "attached": "прикреплены файлы: {{files}}",
+    "revised": "итог пересмотрен: {{to}}"
   },
   "board": {
     "title": "Доска",

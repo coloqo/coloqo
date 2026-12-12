@@ -655,14 +655,17 @@ class MessageMention(Base):
 
 
 class File(Base):
-    """A non-secret file shared in a Topic (decision 0008).
+    """A non-secret file shared in a Topic, or belonging to a task (decisions 0008, 0042).
 
     Attributes:
         id: Identifier; also names the content on disk.
         team_id: The Team.
         number: Its number in the Team, ``file 3`` (decision 0025); numbers of deleted files
             stay taken.
-        topic_id: The Topic it was shared in.
+        topic_id: The Topic it was shared in; ``None`` for a task's own file and for an upload
+            not bound yet.
+        task_id: The task it belongs to (decision 0042); ``None`` for a Topic's file and for
+            an upload not bound yet.
         message_id: The Message it is attached to, once one refers to it.
         name: Original file name.
         size: Size in bytes.
@@ -681,7 +684,12 @@ class File(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     team_id: Mapped[int] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"))
     number: Mapped[int] = mapped_column(Integer)
-    topic_id: Mapped[int] = mapped_column(ForeignKey("topics.id", ondelete="CASCADE"), index=True)
+    topic_id: Mapped[int | None] = mapped_column(
+        ForeignKey("topics.id", ondelete="CASCADE"), index=True
+    )
+    task_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tasks.id", ondelete="CASCADE"), index=True
+    )
     message_id: Mapped[int | None] = mapped_column(ForeignKey("messages.id", ondelete="SET NULL"))
     name: Mapped[str] = mapped_column(String(255))
     size: Mapped[int] = mapped_column(BigInteger)
