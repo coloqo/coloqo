@@ -3,6 +3,7 @@
 
 import asyncio
 from datetime import timedelta
+from pathlib import Path
 
 from coloqo_server import retention
 from coloqo_server.db import Database
@@ -355,3 +356,64 @@ def test_work_below_keeps_the_task_and_the_promise_going(setup: Setup, settings:
 
     assert while_working == []
     assert sorted(e["task"] for e in _events(settings, "task_idle")) == [promise, task, subtask]
+
+
+def test_an_unbound_upload_is_dropped_after_a_day(setup: Setup, settings: Settings) -> None:
+    """A file nobody bound is deleted with its content; a fresh upload and the files of a
+    Topic and of a task stay, however old (decision 0042).
+
+    Args:
+        setup: The Team.
+        settings: Instance settings.
+    """
+    headers = {"X-File-Name": "orphan.sql", "Content-Type": "text/plain"}
+    orphan = setup.alice.post(f"/api/team/{setup.team}/file", content=b"orphan", headers=headers)
+    assert orphan.status_code == 201, orphan.text
+    fresh = setup.alice.post(f"/api/team/{setup.team}/file", content=b"fresh", headers=headers)
+    assert fresh.status_code == 201, fresh.text
+    topic = _open_free(setup)
+    shared = setup.alice.post(
+        f"/api/team/{setup.team}/topic/{topic}/file",
+        content=b"shared",
+        headers={"X-File-Name": "shared.sql", "Content-Type": "text/plain"},
+    )
+    assert shared.status_code == 201, shared.text
+    setup.alice.patch(f"/api/team/{setup.team}", json={"tracker": True})
+    for_task = setup.alice.post(f"/api/team/{setup.team}/file", content=b"task", headers=headers)
+    assert for_task.status_code == 201, for_task.text
+    created = setup.alice.post(
+        f"/api/team/{setup.team}/task",
+        json={
+            "area": setup.area,
+            "title": "With a file",
+            "files": [for_task.json()["number"]],
+        },
+    )
+    assert created.status_code == 201, created.text
+    aged = [orphan.json()["number"], shared.json()["number"], for_task.json()["number"]]
+    with _connect(settings.database_url) as connection:
+        team_id, file_id = connection.execute(
+            "SELECT team_id, id FROM files WHERE number = %s", (aged[0],)
+        ).fetchone()
+        connection.execute(
+            "UPDATE files SET created_at = now() - %s WHERE number = ANY(%s)",
+            (timedelta(days=2), aged),
+        )
+    content = Path(settings.files_dir) / str(team_id) / str(file_id)
+    assert content.is_file()
+
+    _tend(settings)
+
+    def get(number: int):
+        """Download a file of the Team by its number.
+
+        Args:
+            number: The file's number.
+        """
+        return setup.alice.get(f"/api/team/{setup.team}/file/{number}")
+
+    assert get(aged[0]).status_code == 404
+    assert not content.exists()
+    assert get(fresh.json()["number"]).status_code == 200
+    assert get(aged[1]).status_code == 200
+    assert get(aged[2]).status_code == 200

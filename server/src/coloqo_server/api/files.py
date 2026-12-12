@@ -54,8 +54,8 @@ async def store_upload(
     The file takes the next number of its Team under a lock on the Team's row (decision 0025).
     Files are not secret: everyone in the Team can read them (decision 0005 covers secrets).
     An upload with neither ``topic_id`` nor ``task_id`` is not bound yet: ``create_task`` and
-    ``edit_task`` bind it to the task, a Message to itself, and its uploader may delete it
-    while it stays unbound (decision 0042).
+    ``edit_task`` bind it to the task, and its uploader may delete it while it stays unbound;
+    the retention drops what nobody bound (decision 0042).
 
     Args:
         request: The incoming request with the content as its body.
