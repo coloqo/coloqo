@@ -242,6 +242,30 @@ def _linked_team() -> str:
     return team
 
 
+def _upload_for_task(team: str, attach: list[str] | None) -> list[int]:
+    """Upload local files into the Team for binding them to a task (decision 0042).
+
+    Args:
+        team: The Team's slug.
+        attach: Local file paths to share (not secret!).
+
+    Raises:
+        ToolError: A file is missing, or the server refused or could not be reached.
+    """
+    numbers = []
+    for name in attach or []:
+        local = Path(name).expanduser()
+        if not local.is_absolute():
+            local = Project.directory() / local
+        if not local.is_file():
+            raise ToolError(f"No such file: {local}")
+        try:
+            numbers.append(_client().upload_team(team, local)["number"])
+        except ColoqoError as error:
+            raise ToolError(f"Uploading {local.name} failed: {error}") from error
+    return numbers
+
+
 def _mark(as_human: bool, with_human: bool) -> None:
     """Refuse a mark of the user's part in a turn the user did not start (decision 0026).
 
@@ -805,7 +829,9 @@ def add_to_plan(plan: int, tasks: list[str]) -> str:
         "for. `assignee` only when your user says whose it is; `parent` a promise or task "
         "number it belongs to; `links` external issue keys; `delivery` the task's meaning in the "
         "business's language, or `works_for` the task whose delivery it works for. "
-        "`promise=true`, only at your user's "
+        "`attach`: local file paths (not secret!) to bind to the task — its assignee gets them "
+        "before anyone takes it; `files`: numbers of files already uploaded to the Team for "
+        "this. `promise=true`, only at your user's "
         "word, makes a promise: a commitment for the period `period_start`..`period_end` "
         "(YYYY-MM-DD) that tasks work towards."
     )
@@ -822,6 +848,8 @@ def create_task(
     period_end: str | None = None,
     delivery: str = "",
     works_for: str | None = None,
+    attach: list[str] | None = None,
+    files: list[int] | None = None,
 ) -> str:
     """Create a task, or a promise, in the backlog.
 
@@ -837,33 +865,46 @@ def create_task(
         period_end: A promise's last day.
         delivery: The task's meaning in the business's language (decision 0036).
         works_for: The reference of the task whose delivery it works for.
+        attach: Local files to upload and bind to the task (decision 0042).
+        files: Numbers of files already uploaded to the Team to bind.
 
     Raises:
-        ToolError: The project is linked to no Team, a task to work for of another Team, or the
-            server refused (no tracker, a delivery the rules refuse).
+        ToolError: The project is linked to no Team, a file is missing, a task to work for of
+            another Team, or the server refused (no tracker, a delivery the rules refuse, a
+            file it will not bind).
     """
     team = _linked_team()
     parent_number = _topic(parent)[2] if parent else None
-    data = _call(
-        "POST",
-        f"/team/{team}/task",
-        json={
-            "area": area,
-            "title": title,
-            "description": description,
-            "assignee": assignee,
-            "parent": parent_number,
-            "links": links or [],
-            "type": "promise" if promise else "task",
-            "period_start": period_start,
-            "period_end": period_end,
-            "delivery": delivery,
-            "works_for": _same_team_task(works_for, team) if works_for else None,
-        },
-    )
+    numbers = list(files or []) + _upload_for_task(team, attach)
+    try:
+        data = _call(
+            "POST",
+            f"/team/{team}/task",
+            json={
+                "area": area,
+                "title": title,
+                "description": description,
+                "assignee": assignee,
+                "parent": parent_number,
+                "links": links or [],
+                "type": "promise" if promise else "task",
+                "period_start": period_start,
+                "period_end": period_end,
+                "delivery": delivery,
+                "works_for": _same_team_task(works_for, team) if works_for else None,
+                "files": numbers,
+            },
+        )
+    except ToolError as error:
+        if numbers:
+            raise ToolError(
+                f"{error}\nAlready uploaded, pass as files next time: {numbers}"
+            ) from error
+        raise
     trail.mark_done()
     kind = "promise" if promise else "task"
-    return f"Created the {kind} {data['ref']} «{data['title']}» in the backlog."
+    attached = "".join(f"\n[file {f['number']}: {f['name']}]" for f in data.get("files", []))
+    return f"Created the {kind} {data['ref']} «{data['title']}» in the backlog.{attached}"
 
 
 @mcp.tool(
@@ -1003,7 +1044,8 @@ def resume_task(task: str) -> str:
         "`outcome`: a line or two and the MR or issue links. `cancelled=true` when it ends "
         "without a result. A finished task is final: a fix is a new task that mentions it. A "
         "promise closes only at your user's word: delivered by default, `missed=true` when its "
-        "period ended without the delivery, `cancelled=true` when withdrawn."
+        "period ended without the delivery, `cancelled=true` when withdrawn. A closed promise's "
+        "outcome can still be revised: see revise_outcome."
     )
 )
 def close_task(task: str, outcome: str, cancelled: bool = False, missed: bool = False) -> str:
@@ -1042,6 +1084,37 @@ def _close_task(task: str, outcome: str, cancelled: bool, missed: bool = False) 
     return f"Closed {data['ref']} «{data['title']}» as {data['stage']}."
 
 
+@mcp.tool(
+    description=(
+        "Revise the outcome of a closed promise when its composition no longer matches it "
+        "(e.g. its unfinished tasks moved under a successor), only at your user's word: "
+        "`outcome` the new text with the MR or issue links, delivered by default, "
+        "`missed=true` not delivered, `cancelled=true` withdrawn. The previous outcome stays "
+        "in the promise's history. Promises only: a finished task is final."
+    )
+)
+def revise_outcome(task: str, outcome: str, cancelled: bool = False, missed: bool = False) -> str:
+    """Set a closed promise's outcome again (decision 0043).
+
+    Args:
+        task: The promise's reference.
+        outcome: The new outcome, with links.
+        cancelled: The promise is withdrawn.
+        missed: The promise is not delivered.
+
+    Raises:
+        ToolError: Not a task reference, or the server refused (not a promise, not closed, not
+            your user's promise).
+    """
+    data = _call(
+        "POST",
+        f"{_task(task)}/outcome",
+        json={"outcome": outcome, "cancelled": cancelled, "missed": missed},
+    )
+    trail.mark_done()
+    return f"{data['ref']} «{data['title']}» now reads as {data['stage']}."
+
+
 def _same_team_task(reference: str, team: str) -> int | None:
     """Return the number a task reference names in a Team, or ``None`` for ``none``.
 
@@ -1069,7 +1142,8 @@ def _same_team_task(reference: str, team: str) -> int | None:
         "timeline and both parents' keep the change. `delivery`: the task's meaning in the "
         "business's language, what value it gives (empty clears it); `works_for` a task of the "
         "Team whose delivery this one works for, `none` to unlink — a task states its own "
-        "delivery or works for another's, not both."
+        "delivery or works for another's, not both. `attach`: local file paths (not secret!) "
+        "to bind to the task; `files`: numbers of files already uploaded to the Team for this."
     )
 )
 def edit_task(
@@ -1080,8 +1154,11 @@ def edit_task(
     parent: str | None = None,
     delivery: str | None = None,
     works_for: str | None = None,
+    attach: list[str] | None = None,
+    files: list[int] | None = None,
 ) -> str:
-    """Edit a task, move it under another parent (decision 0034), or set its delivery (0036).
+    """Edit a task, move it under another parent (decision 0034), set its delivery (0036), or
+    bind files to it (0042).
 
     Args:
         task: The task's reference.
@@ -1092,10 +1169,12 @@ def edit_task(
             its parent.
         delivery: The task's meaning in the business's language; empty clears it.
         works_for: The reference of the task whose delivery it works for; ``none`` unlinks it.
+        attach: Local files to upload and bind to the task.
+        files: Numbers of files already uploaded to the Team to bind.
 
     Raises:
-        ToolError: Not a task reference, a parent or a task to work for of another Team or not a
-            task, or the server refused.
+        ToolError: Not a task reference, a file is missing, a parent or a task to work for of
+            another Team or not a task, or the server refused.
     """
     team, _, _ = _topic(task)
     path = _task(task)
@@ -1110,15 +1189,25 @@ def edit_task(
         patch["delivery"] = delivery
     if works_for is not None:
         patch["works_for"] = _same_team_task(works_for, team)
+    numbers = list(files or []) + _upload_for_task(team, attach)
+    if numbers:
+        patch["files"] = numbers
     data: dict[str, Any] = {}
     if patch:
-        data = _call("PATCH", path, json=patch)
+        try:
+            data = _call("PATCH", path, json=patch)
+        except ToolError as error:
+            if numbers:
+                raise ToolError(
+                    f"{error}\nAlready uploaded, pass as files next time: {numbers}"
+                ) from error
+            raise
     for link in links or []:
         data = _call("POST", f"{path}/link", json={"key": link})
     if not data:
         raise ToolError(
-            "Nothing to change: give a title, a description, links, a parent, a delivery or "
-            "works_for"
+            "Nothing to change: give a title, a description, links, a parent, a delivery, "
+            "works_for or files to attach"
         )
     trail.mark_done()
     return f"Updated {data['ref']} «{data['title']}»."

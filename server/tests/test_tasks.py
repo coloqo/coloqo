@@ -3,8 +3,10 @@
 import threading
 from collections.abc import Callable
 from datetime import timedelta
+from urllib.parse import quote
 
 import pytest
+from fastapi.testclient import TestClient
 
 from coloqo_server.security import now
 from coloqo_server.settings import Settings
@@ -928,3 +930,167 @@ def test_the_delivery_rules(setup: Setup, new: tuple[Plugin, Plugin]) -> None:
     assert "is a subtask" in stating_becomes_subtask
     assert setup.alice.get(_path(setup, sub["number"])).json()["subtask"] is True
     assert setup.alice.get(_path(setup, central["number"])).json()["subtask"] is False
+
+
+def _staging(
+    setup: Setup, client: TestClient, name: str, body: bytes, kind: str = "text/plain"
+) -> dict:
+    """Upload a file into the Team, not bound yet (decision 0042).
+
+    Args:
+        setup: The Team.
+        client: The uploader's client.
+        name: The file's name.
+        body: Its content.
+        kind: Its media type.
+    """
+    response = client.post(
+        f"/api/team/{setup.team}/file",
+        content=body,
+        headers={"X-File-Name": quote(name), "Content-Type": kind},
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_a_task_gets_files_before_its_topic_opens(setup: Setup) -> None:
+    """A file bound to a task at creation is readable while it has no Topic, surfaces in the
+    Topic's files once it opens, and an edit binds one more (decision 0042).
+
+    Args:
+        setup: The Team.
+    """
+    _tracker(setup)
+    script = _staging(setup, setup.alice, "query.sql", b"select 1;\n")
+    created = setup.alice.post(
+        f"/api/team/{setup.team}/task",
+        json={
+            "area": setup.area,
+            "title": "Fix the report",
+            "assignee": "bob",
+            "files": [script["number"]],
+        },
+    )
+    assert created.status_code == 201, created.text
+    number = created.json()["number"]
+    path = _path(setup, number)
+
+    detail = setup.bob.get(path).json()
+    download = setup.bob.get(f"/api/team/{setup.team}/file/{script['number']}")
+    kept = setup.alice.delete(f"/api/team/{setup.team}/file/{script['number']}")
+
+    assert detail["topic"] is None
+    assert [(f["number"], f["name"], f["task_file"]) for f in detail["files"]] == [
+        (script["number"], "query.sql", True)
+    ]
+    assert detail["timeline"][-1]["kind"] == "attached"
+    assert download.content == b"select 1;\n"
+    assert kept.status_code == 409
+
+    taken = setup.bob_web.client.post(f"{path}/take", json={}).json()
+    assert [(f["number"], f["task_file"]) for f in taken["topic"]["files"]] == [
+        (script["number"], True)
+    ]
+
+    note = _staging(setup, setup.alice, "note.md", b"details\n", "text/markdown")
+    patched = setup.alice.patch(path, json={"files": [note["number"]]})
+    after = setup.alice.get(path).json()
+    topic = setup.bob.get(f"{path}/topic").json()
+
+    assert patched.status_code == 200, patched.text
+    assert [f["number"] for f in after["files"]] == [script["number"], note["number"]]
+    assert [f["number"] for f in topic["files"]] == [script["number"], note["number"]]
+
+
+def test_binding_files_to_a_task_has_rules(setup: Setup, new: tuple[Plugin, Plugin]) -> None:
+    """Only the uploader binds a file and only once; an unbound upload is theirs alone, and a
+    Topic's file stays the Topic's (decision 0042).
+
+    Args:
+        setup: The Team.
+        new: Assistants of the new plugin.
+    """
+    alice, _ = new
+    _tracker(setup)
+    mine = _staging(setup, setup.alice, "mine.sql", b"1")
+    bobs = _staging(setup, setup.bob, "bobs.sql", b"2")
+
+    unseen = setup.alice.get(f"/api/team/{setup.team}/file/{bobs['number']}")
+    deleted = setup.alice.delete(f"/api/team/{setup.team}/file/{bobs['number']}")
+    unknown = setup.alice.post(
+        f"/api/team/{setup.team}/task", json={"area": setup.area, "title": "X", "files": [999]}
+    )
+    foreign = setup.alice.post(
+        f"/api/team/{setup.team}/task",
+        json={"area": setup.area, "title": "X", "files": [bobs["number"]]},
+    )
+    created = setup.alice.post(
+        f"/api/team/{setup.team}/task",
+        json={"area": setup.area, "title": "Mine", "files": [mine["number"]]},
+    )
+    assert created.status_code == 201, created.text
+    again = setup.alice.patch(
+        _path(setup, created.json()["number"]), json={"files": [mine["number"]]}
+    )
+    tid = _task(setup, alice)["number"]
+    shared = alice.client.post(
+        f"/api/team/{setup.team}/task/{tid}/file",
+        content=b"3",
+        headers={"X-File-Name": "topic.sql", "Content-Type": "text/plain"},
+    ).json()
+    topic_file = setup.alice.patch(
+        _path(setup, created.json()["number"]), json={"files": [shared["number"]]}
+    )
+    unstaged = setup.bob.delete(f"/api/team/{setup.team}/file/{bobs['number']}")
+
+    assert (unseen.status_code, deleted.status_code) == (403, 403)
+    assert unknown.status_code == 422
+    assert foreign.status_code == 403
+    assert again.status_code == 409
+    assert topic_file.status_code == 409
+    assert unstaged.status_code == 204
+
+
+def test_a_closed_promise_outcome_is_revisable(setup: Setup, new: tuple[Plugin, Plugin]) -> None:
+    """A closed promise's outcome is set again by its assignee's Assistant or by the assignee
+    in the web; the previous one stays in the timeline and the Topic follows. A task and an
+    open promise are refused (decision 0043).
+
+    Args:
+        setup: The Team.
+        new: Assistants of the new plugin.
+    """
+    alice, bob = new
+    _tracker(setup)
+    promise = _create(setup, "Reports by November", "promise")
+    task = _task(setup, alice)["number"]
+    path = _path(setup, promise["number"])
+    alice.client.post(f"{path}/take", json={})
+    closed = alice.client.post(f"{path}/close", json={"outcome": "API not ready", "missed": True})
+    assert closed.json()["stage"] == "Not delivered", closed.text
+
+    by_other_assistant = bob.client.post(f"{path}/outcome", json={"outcome": "Shipped"})
+    by_other_human = setup.bob.post(f"{path}/outcome", json={"outcome": "Shipped"})
+    on_task = alice.client.post(f"{_path(setup, task)}/outcome", json={"outcome": "x"})
+    fresh = _create(setup, "Next month", "promise")
+    early = setup.alice.post(f"{_path(setup, fresh['number'])}/outcome", json={"outcome": "x"})
+
+    revised = alice.client.post(f"{path}/outcome", json={"outcome": "Shipped in !21 after all"})
+    by_human = setup.alice.post(
+        f"{path}/outcome", json={"outcome": "Withdrawn: budget cut", "cancelled": True}
+    )
+    detail = setup.alice.get(path).json()
+    revisions = [e for e in detail["timeline"] if e["kind"] == "revised"]
+
+    assert by_other_assistant.json()["detail"]["code"] == "not_assignee"
+    assert by_other_human.status_code == 403
+    assert on_task.json()["detail"]["code"] == "not_promise"
+    assert early.json()["detail"]["code"] == "not_finished"
+    assert (revised.json()["stage"], revised.json()["stage_kind"]) == ("Delivered", "delivered")
+    assert by_human.json()["stage_kind"] == "withdrawn"
+    assert detail["outcome"] == "Withdrawn: budget cut"
+    assert detail["topic"]["outcome"] == "Withdrawn: budget cut"
+    assert [(e["data"]["from"], e["data"]["to"], e["data"]["previous"]) for e in revisions] == [
+        ("Not delivered", "Delivered", "API not ready"),
+        ("Delivered", "Withdrawn", "Shipped in !21 after all"),
+    ]

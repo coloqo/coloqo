@@ -90,7 +90,7 @@ def path_kind(actor: Actor) -> Kind:
 
 
 class FileOut(BaseModel):
-    """A file shared in a Topic.
+    """A file shared in a Topic, or belonging to a task (decision 0042).
 
     Attributes:
         number: Its number in the Team, ``file 3`` (decision 0025).
@@ -102,6 +102,7 @@ class FileOut(BaseModel):
             than the instance allows (decision 0018).
         uploaded_by: Pseudonym of the uploader.
         message_number: The Message it is attached to, if any.
+        task_file: It belongs to the task itself, not to a Message's upload (decision 0042).
         created_at: Upload time.
     """
 
@@ -113,6 +114,7 @@ class FileOut(BaseModel):
     preview: bool
     uploaded_by: str | None
     message_number: int | None
+    task_file: bool = False
     created_at: datetime
 
 
@@ -607,6 +609,7 @@ async def file_outs(db: AsyncSession, files: list[File], preview_max_bytes: int)
             preview=f.image_type is not None and f.size <= preview_max_bytes,
             uploaded_by=users.get(f.uploaded_by),
             message_number=numbers.get(f.message_id or 0),
+            task_file=f.task_id is not None,
             created_at=f.created_at,
         )
         for f in files
@@ -1391,6 +1394,8 @@ async def topic_detail(
 ) -> TopicDetail:
     """Build a Topic with the given Messages and all its files.
 
+    A task's Topic also shows the files of the task itself (decision 0042).
+
     Args:
         request: The incoming request, for the instance's settings.
         db: Database session.
@@ -1399,9 +1404,10 @@ async def topic_detail(
         messages: Its Messages to show.
     """
     settings = request.app.state.settings
-    file_rows = list(
-        await db.scalars(select(File).where(File.topic_id == topic.id).order_by(File.number))
-    )
+    owned = File.topic_id == topic.id
+    if topic.task_id is not None:
+        owned = or_(owned, File.task_id == topic.task_id)
+    file_rows = list(await db.scalars(select(File).where(owned).order_by(File.number)))
     files = await file_outs(db, file_rows, settings.preview_max_bytes)
     (summary,) = await topic_outs(
         db, [topic], actor.user.id, actor.assistant.id if actor.assistant else None

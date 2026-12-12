@@ -905,6 +905,89 @@ def test_a_promise_is_created_and_closed_as_missed(monkeypatch: pytest.MonkeyPat
     assert api.sent[1][2] == {"outcome": "The API slipped", "cancelled": False, "missed": True}
 
 
+class UploadingApi(AnsweringApi):
+    """A stand-in that also takes uploads of files to bind to a task (decision 0042).
+
+    Attributes:
+        uploaded: ``team:name`` of every uploaded file.
+    """
+
+    def __init__(self) -> None:
+        """Start with nothing uploaded."""
+        super().__init__()
+        self.uploaded: list[str] = []
+
+    def upload_team(self, team: str, path: Path) -> dict[str, Any]:
+        """Record an upload and answer with its number.
+
+        Args:
+            team: The Team's slug.
+            path: The file.
+        """
+        self.uploaded.append(f"{team}:{path.name}")
+        return {"number": len(self.uploaded) + 6, "name": path.name}
+
+
+def test_task_files_are_uploaded_and_bound(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """create_task and edit_task upload local files and bind them by number (decision 0042).
+
+    Args:
+        monkeypatch: Patching helper from pytest.
+        tmp_path: A folder with the file to attach.
+    """
+    api = UploadingApi()
+    monkeypatch.setattr(mcp_server, "_client", lambda: api)
+    script = tmp_path / "query.sql"
+    script.write_text("select 1;\n")
+
+    created = mcp_server.create_task("billing", "Fix the report", attach=[str(script)], files=[3])
+    mcp_server.edit_task("T-3", title="Renamed", attach=[str(script)])
+
+    assert api.uploaded == ["acme:query.sql", "acme:query.sql"]
+    assert api.sent[0][2]["files"] == [3, 7]
+    assert api.sent[1][2] == {"title": "Renamed", "files": [8]}
+    assert created == "Created the task T-3 «Fix» in the backlog."
+
+
+def test_a_missing_file_to_attach_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A path that is no file stops the tool before anything is sent.
+
+    Args:
+        monkeypatch: Patching helper from pytest.
+        tmp_path: An empty folder.
+    """
+    api = UploadingApi()
+    monkeypatch.setattr(mcp_server, "_client", lambda: api)
+
+    with pytest.raises(ToolError, match="No such file"):
+        mcp_server.create_task("billing", "Fix", attach=[str(tmp_path / "gone.sql")])
+
+    assert api.uploaded == [] and api.sent == []
+
+
+def test_revise_outcome_sends_the_revision(monkeypatch: pytest.MonkeyPatch) -> None:
+    """revise_outcome posts the new outcome to the promise's endpoint (decision 0043).
+
+    Args:
+        monkeypatch: Patching helper from pytest.
+    """
+    api = AnsweringApi()
+    monkeypatch.setattr(mcp_server, "_client", lambda: api)
+
+    result = mcp_server.revise_outcome("T-3", "Shipped in !21 after all")
+
+    assert result == "T-3 «Fix» now reads as Done."
+    assert api.sent == [
+        (
+            "POST",
+            "/team/acme/task/3/outcome",
+            {"outcome": "Shipped in !21 after all", "cancelled": False, "missed": False},
+        )
+    ]
+
+
 def test_assign_task_names_the_person_or_unassigns(monkeypatch: pytest.MonkeyPatch) -> None:
     """``-`` unassigns rather than naming a person ``-``; ``hand_over`` reaches the server only
     when the user confirmed it (decision 0032, 2026-11-11).

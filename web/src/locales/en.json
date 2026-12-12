@@ -252,6 +252,7 @@
     "title": "Files",
     "inMessage": "in Message #{{number}}",
     "notAttached": "not attached",
+    "ofTask": "the task's file",
     "empty": "No files yet"
   },
   "images": {
@@ -429,7 +430,12 @@
     "deliveryPlaceholder": "What value the task gives, in the business's language…",
     "worksFor": "Works for the delivery of",
     "workingForIt": "Working for this delivery:",
-    "subtaskWorksFor": "A subtask works for its task's delivery:"
+    "subtaskWorksFor": "A subtask works for its task's delivery:",
+    "reviseOutcome": "Revise the outcome",
+    "reviseState": "New outcome",
+    "reviseDelivered": "Delivered",
+    "reviseMissed": "Not delivered",
+    "reviseWithdrawn": "Withdrawn"
   },
   "timeline": {
     "created": "task created",
@@ -462,7 +468,9 @@
     "planMark": "marked {{to}} in plan {{plan}}",
     "planDropped": "drops from plan {{plan}}: {{text}}",
     "planPostponed": "postponed in plan {{plan}}: {{reason}}",
-    "planResumed": "no longer postponed in plan {{plan}}"
+    "planResumed": "no longer postponed in plan {{plan}}",
+    "attached": "files attached: {{files}}",
+    "revised": "outcome revised: {{to}}"
   },
   "board": {
     "title": "Board",
