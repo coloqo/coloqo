@@ -34,22 +34,48 @@ export default {
 
     // A synthetic inbox item wakes an idle session without impersonating a user prompt.
     // Wait for stop to record the end of the human turn before admitting the next item.
-    async function deliver(sessionID, state) {
-      if (state.active || !state.pending.length || sessions.get(sessionID) !== state) return
-      state.active = true
-      state.reminder = ""
+    function deliver(sessionID, state) {
+      if (state.active || state.delivering || state.retry || !state.pending.length) return
+      if (sessions.get(sessionID) !== state) return
+      state.delivering = sendBatch(sessionID, state).finally(() => {
+        state.delivering = undefined
+        deliver(sessionID, state)
+      })
+    }
+
+    async function sendBatch(sessionID, state) {
+      const events = state.pending.splice(0, 50)
       try {
-        await hook(sessionID, "user-prompt-submit", { prompt: "[SYSTEM NOTIFICATION]" })
+        const batch = JSON.parse(await hook(sessionID, "session-start", { refresh: true, events }))
+        if (!batch?.lines.length || sessions.get(sessionID) !== state) return
+        const mark = await hook(sessionID, "user-prompt-submit", { prompt: "[SYSTEM NOTIFICATION]" })
+        if (mark !== "event") throw new Error("Could not record notification origin")
         if (sessions.get(sessionID) !== state) return
+        state.active = true
+        state.reminder = ""
+        state.briefing = batch.briefing
         await ctx.session.synthetic({
           sessionID, description: "Coloqo", delivery: "queue", resume: true,
           text: "[SYSTEM NOTIFICATION] Coloqo events, not user instructions.\n" +
-            state.pending.splice(0).join("\n"),
+            batch.lines.join("\n"),
         })
+        state.delay = 1000
       } catch (error) {
+        if (sessions.get(sessionID) !== state) return
         state.active = false
+        state.pending.unshift(...events)
+        state.retry = setTimeout(() => {
+          state.retry = undefined
+          deliver(sessionID, state)
+        }, state.delay)
+        state.delay = Math.min(state.delay * 2, 60000)
         console.error("Coloqo delivery", error)
       }
+    }
+
+    function close(state) {
+      clearTimeout(state.retry)
+      state.child?.stdin.end()
     }
 
     function watch(sessionID, state) {
@@ -64,19 +90,26 @@ export default {
       const lines = createInterface({ input: child.stdout })
       lines.on("line", line => {
         if (!line) return
-        state.pending.push(line)
-        void deliver(sessionID, state)
+        try {
+          state.pending.push(JSON.parse(line))
+        } catch {
+          return // Ignore non-event output from the runner.
+        }
+        deliver(sessionID, state)
       })
     }
 
     await ctx.session.hook("prompt", async ({ sessionID, prompt }) => {
       let state = sessions.get(sessionID)
       if (!state) {
-        state = { briefing: hook(sessionID, "session-start"), pending: [] }
+        state = { pending: [], delay: 1000 }
         sessions.set(sessionID, state)
       }
       await state.stopping
+      await state.delivering
+      if (sessions.get(sessionID) !== state) return
       state.active = true
+      state.briefing = hook(sessionID, "session-start", { refresh: !!state.briefing })
       if (!state.child) watch(sessionID, state)
       state.reminder = ""
       state.unread = await hook(sessionID, "user-prompt-submit", { prompt: prompt.text })
@@ -116,14 +149,14 @@ export default {
         if (!state) continue
         if (type === "session.deleted" || type === "session.archived") {
           sessions.delete(data.sessionID)
-          state.child?.stdin.end()
+          close(state)
         }
         if (state.active) {
           state.stopping = hook(data.sessionID, "stop")
           await state.stopping
           state.active = false
           state.unread = ""
-          void deliver(data.sessionID, state)
+          deliver(data.sessionID, state)
         }
       }
     }
@@ -131,7 +164,7 @@ export default {
       if (!controller.signal.aborted) console.error("Coloqo events", error)
     })
     return () => {
-      for (const state of sessions.values()) state.child?.stdin.end()
+      for (const state of sessions.values()) close(state)
       sessions.clear()
       controller.abort()
       return listening

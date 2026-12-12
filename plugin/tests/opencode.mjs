@@ -21,7 +21,14 @@ childProcess.execFile = (_, args, options, done) => {
   stdin.on("data", bytes => {
     const data = JSON.parse(bytes)
     calls.push([args[2], data])
-    done(null, args[2] === "session-start" ? "Briefing " + data.session_id : "")
+    const briefing = (data.refresh ? "Updated " : "Briefing ") + data.session_id
+    if (data.events) {
+      done(null, JSON.stringify({ briefing, lines: data.events.map(event => event.text) }))
+    } else if (data.prompt === "[SYSTEM NOTIFICATION]") {
+      done(null, "event")
+    } else {
+      done(null, args[2] === "session-start" ? briefing : "")
+    }
   })
   return { stdin }
 }
@@ -63,7 +70,11 @@ await hooks["execute.after"]({ sessionID, status: "completed", tool: "edit", inp
 assert.equal(calls.at(-1)[1].tool_input.file_path, "x")
 
 const watch = watches.get(sessionID)
-watch.stdout.write("Coloqo: T-1\nColoqo: T-2\n")
+function emit(text) {
+  watch.stdout.write(JSON.stringify({ text }) + "\n")
+}
+emit("Coloqo: T-1")
+emit("Coloqo: T-2")
 await setImmediate()
 assert.equal(messages.length, 0)
 events.write({ type: "session.execution.succeeded", data: { sessionID } })
@@ -72,8 +83,28 @@ assert.equal(messages.length, 1)
 assert.equal(messages[0].sessionID, sessionID)
 assert.equal(messages[0].resume, true)
 assert.match(messages[0].text, /T-1\nColoqo: T-2/)
-assert.equal(calls.at(-2)[0], "stop")
+assert.equal(calls.at(-3)[0], "stop")
 assert.equal(calls.at(-1)[1].prompt, "[SYSTEM NOTIFICATION]")
+events.write({ type: "session.execution.succeeded", data: { sessionID } })
+await setImmediate()
+await hooks.prompt({ sessionID, prompt: { text: "Next" } })
+const next = []
+await hooks.context({ sessionID, system: next })
+assert.deepEqual(next, [{ type: "text", text: "Updated ses_one" }])
+events.write({ type: "session.execution.succeeded", data: { sessionID } })
+await setImmediate()
+
+// Reject once. The retry must contain the same event, even without a new SSE frame.
+let retry
+globalThis.setTimeout = fn => { retry = fn; return 1 }
+const send = messages.push.bind(messages)
+messages.push = () => { throw new Error("offline") }
+emit("Coloqo: T-3")
+await setImmediate()
+messages.push = send
+retry()
+await setImmediate()
+assert.match(messages.at(-1).text, /T-3/)
 events.write({ type: "session.archived", data: { sessionID } })
 await setImmediate()
 assert.ok(watch.stdin.writableEnded)

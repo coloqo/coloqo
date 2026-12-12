@@ -571,3 +571,38 @@ def test_opencode_queues_live_events(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     script = tmp_path / "coloqo.mjs"
     (tmp_path / "opencode/plugins/coloqo.js").rename(script)
     subprocess.run([node, Path(__file__).with_name("opencode.mjs"), script], check=True, timeout=10)
+
+
+def test_opencode_rechecks_queued_events(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Recheck the current Team and focus, even for restoration notices and multiline text."""
+    from coloqo import focus, watch
+
+    agents.use(Agent.OpenCode)
+    monkeypatch.setattr(focus, "config_dir", lambda: tmp_path)
+    session = "ses_chat"
+    me = watch.Me("alice", "key-ses_chat", "project")
+
+    class Briefing(FakeApi):
+        def request(self, method: str, path: str, **kwargs: Any) -> Any:
+            assert path == "/briefing"
+            return {"team": self.team, "text": "Updated"}
+
+    monkeypatch.setattr(hooks, "Api", Briefing)
+    watch.notify("T-1\nsecond line", "message", {"author": "bob"}, me, "acme")
+    watch.notify("T-2", "message", {"author": "bob"}, me, "other")
+    watch.notify("restored", "restored", {}, me, "acme")
+    frames = capsys.readouterr().out.splitlines()
+    assert len(frames) == 3
+    data = {"session_id": session, "events": [json.loads(line) for line in frames], "refresh": True}
+    monkeypatch.setattr(hooks, "_input", lambda: data)
+    for mode, expected in [
+        ("quiet", []),
+        ("people: carol", []),
+        ("people: bob", ["T-1\nsecond line"]),
+        ("all", ["T-1\nsecond line", "restored"]),
+    ]:
+        focus.save(focus.parse(mode), session)
+        hooks.session_start()
+        assert json.loads(capsys.readouterr().out)["lines"] == expected

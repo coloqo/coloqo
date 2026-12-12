@@ -1109,3 +1109,27 @@ def test_an_assistant_drafts_a_plan(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert "off-plan · drops: not named" in text
     assert "postponed: in favour of T-4 · from «October»" in text
+
+
+def test_opencode_reconnects_after_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stream opened before linking has an empty scope until it reconnects."""
+    from coloqo import agents
+
+    class Linked(StreamingApi):
+        def request(self, method: str, path: str) -> dict[str, Any]:
+            return {**super().request(method, path), "team": "acme"}
+
+    agents.use(agents.Agent.OpenCode)
+    api = Linked(10)
+    api.team = None
+    clock = itertools.count(0.0, 8.0)
+    monkeypatch.setattr(watch_module, "Api", lambda timeout: api)
+    monkeypatch.setattr(watch_module.time, "monotonic", lambda: next(clock))
+
+    def stop(delay: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(watch_module.time, "sleep", stop)
+    with pytest.raises(KeyboardInterrupt):
+        watch_module.watch(".")
+    assert api.sent == [("GET", "/me"), ("GET", "/assistant/k-mine")]
