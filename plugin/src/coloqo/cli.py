@@ -47,10 +47,13 @@ def build_parser() -> argparse.ArgumentParser:
     hook.add_argument("--agent", choices=[a.value for a in Agent], help=agent_help)
     install = commands.add_parser(
         "install",
-        help="set Coloqo up in Codex or Qwen Code: hooks, MCP server, skills (decision 0035)",
+        help="set Coloqo up in Codex, Qwen Code or OpenCode 2",
     )
-    install.add_argument("--agent", required=True, choices=[Agent.Codex, Agent.Qwen])
-    watch = commands.add_parser("watch", help="print a line per event (a Claude Code monitor)")
+    install.add_argument(
+        "--agent", required=True, choices=[Agent.Codex, Agent.Qwen, Agent.OpenCode]
+    )
+    watch = commands.add_parser("watch", help="print a line per event")
+    watch.add_argument("--agent", choices=[Agent.Claude, Agent.OpenCode], help=agent_help)
     watch.add_argument("--project", help="project directory (default: the current one)")
     return parser
 
@@ -213,6 +216,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "watch":
         from coloqo.watch import watch
+
+        if agents.current() is Agent.OpenCode:
+            import os
+            import threading
+
+            session = os.environ.get("COLOQO_OPENCODE_SESSION")
+            if not session:
+                return 1
+            agents.opencode_session.set(session)
+
+            def disconnect() -> None:
+                """End the stream when the plugin closes its pipe or OpenCode exits."""
+                os.read(0, 1)
+                os._exit(0)
+
+            threading.Thread(target=disconnect, daemon=True).start()
 
         try:
             watch(args.project)

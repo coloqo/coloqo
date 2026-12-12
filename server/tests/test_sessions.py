@@ -183,11 +183,9 @@ def test_outdated_plugin_is_told_to_update(setup: Setup, app: FastAPI) -> None:
     assert "claude plugin update" not in unknown
 
 
-@pytest.mark.parametrize("agent", ["codex", "qwen"])
-def test_an_outdated_codex_or_qwen_session_runs_the_installer(
-    setup: Setup, app: FastAPI, agent: str
-) -> None:
-    """Under Codex or Qwen Code the update is the installer of the new version (decision 0035).
+@pytest.mark.parametrize("agent", ["codex", "qwen", "opencode"])
+def test_an_outdated_session_runs_the_installer(setup: Setup, app: FastAPI, agent: str) -> None:
+    """Outside Claude Code the update is the installer of the new version (decision 0035).
 
     Args:
         setup: The Team.
@@ -201,6 +199,7 @@ def test_an_outdated_codex_or_qwen_session_runs_the_installer(
     assert f"`uvx coloqo@0.5.1 install --agent {agent}`" in hint["text"]
     assert "if the sandbox stops it (no network" in hint["text"]
     assert "ask your user to run it in a terminal" in hint["text"]
+    assert ("/hooks" in hint["text"]) == (agent != "opencode")
     assert "claude plugin update" not in hint["text"]
     assert "claude plugin update coloqo@coloqo" in unknown["text"]
 
@@ -252,24 +251,26 @@ def test_an_assistant_addressed_by_its_project_name(setup: Setup) -> None:
     assert response.json()["to_assistant"] == setup.alice_api.assistant
 
 
+@pytest.mark.parametrize("agent", ["codex", "qwen", "opencode"])
 def test_the_team_sees_which_agent_each_session_runs_in(
-    setup: Setup, sibling: Callable[..., Plugin]
+    setup: Setup, sibling: Callable[..., Plugin], agent: str
 ) -> None:
     """A session registered with ``X-Coloqo-Agent`` shows its agent to the Team; one without,
     or with an unknown one, is Claude Code's (decision 0035).
 
     Args:
         setup: The Team.
+        agent: The name sent by the plugin.
         sibling: Opens another session of a project on the same computer.
     """
-    codex = sibling(setup.alice_api, "billing-api", "s-codex")
-    codex.client.headers["X-Coloqo-Agent"] = "codex"
-    codex.client.post(
+    other = sibling(setup.alice_api, "billing-api", f"s-{agent}")
+    other.client.headers["X-Coloqo-Agent"] = agent
+    other.client.post(
         "/api/assistant",
         json={
             "project_key": hashlib.sha256(b"billing-api").hexdigest(),
             "project_name": "billing-api",
-            "session_id": "s-codex",
+            "session_id": f"s-{agent}",
         },
     )
     setup.bob_web.client.headers["X-Coloqo-Agent"] = "vim"
@@ -278,6 +279,6 @@ def test_the_team_sees_which_agent_each_session_runs_in(
     team = setup.bob.get(f"/api/team/{setup.team}").json()
     agents = {a["name"]: a["agent"] for m in team["members"] for a in m["assistants"]}
 
-    assert agents[codex.assistant] == "codex"
+    assert agents[other.assistant] == agent
     assert agents[setup.alice_api.assistant] == "claude"
     assert agents[setup.bob_web.assistant] == "claude"

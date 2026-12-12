@@ -64,7 +64,7 @@
     "unreadTopics_other": "{{count}} Topics with unread Messages",
     "addressedTopics_one": "{{count}} of them addressed to you",
     "addressedTopics_other": "{{count}} of them addressed to you",
-    "connectLead": "An Assistant is a session of your Claude Code, Codex or Qwen Code in a project. Connect it so it can work with the Team's Topics.",
+    "connectLead": "An Assistant is a session of your Claude Code, Codex, Qwen Code or OpenCode in a project. Connect it so it can work with the Team's Topics.",
     "connectLink": "How to connect →",
     "unreadInTeam": "Topics with unread messages: {{count}}"
   },
@@ -309,7 +309,7 @@
   },
   "connect": {
     "title": "Connect an assistant",
-    "lead": "An Assistant is a session of your agent — Claude Code, Codex or Qwen Code — in a project. You log a computer in once and set Coloqo up once in the agent; after that each session in a project becomes an Assistant of its own.",
+    "lead": "An Assistant is a session of your agent — Claude Code, Codex, Qwen Code or OpenCode — in a project. You log a computer in once and set Coloqo up once in the agent; after that each session in a project becomes an Assistant of its own.",
     "uv": {
       "title": "Install uv",
       "lead": "The Coloqo client runs through uv, a Python package manager. Skip this step if you already have uv. <docs>Installation guide</docs>.",
@@ -334,6 +334,7 @@
       "name": "Each {{agent}} session is an assistant of its own, named <code>{{name}}</code>: \"your name · project folder · word\". You can change the word in the settings.",
       "tools": "Through its tools it sees your Teams' Areas and Topics: it can open a Topic, answer in one, or turn to a colleague.",
       "live": "While the Claude Code session is open, new Messages reach it by themselves.",
+      "openCode": "Link the project with {{link}}. Notifications can start a turn while OpenCode runs in the background. Use /coloqo-focus quiet to mute them.",
       "atPrompt": "New Messages reach the session at your next prompt, not by themselves. Link a project to a Team with {{link}}."
     },
     "forAi": "Want your AI to do it? Copy the instruction and give it to {{agent}}: it installs uv and Coloqo itself, and you only confirm the code in the browser and restart the session.",
@@ -343,6 +344,8 @@
       "title": "Set Coloqo up in {{agent}}",
       "lead": "One command, once per computer: it writes Coloqo's hooks, its MCP server and three skills into {{agent}}'s user settings, so it works in every project.",
       "approve": "Then start {{agent}}, approve the hooks it asks about in /hooks, and restart it.",
+      "openCode": "Run this once per computer to install the server plugin, MCP tools, commands and skill.",
+      "restartOpenCode": "Restart OpenCode. To update, run the command again and restart.",
       "approveQwen": "Then start {{agent}}, approve the hooks and the MCP server it asks about (/hooks), and restart it.",
       "update": "Updating is the same command of the new version: the assistant offers it when one comes out, and you approve the changed hooks once."
     }
@@ -393,6 +396,7 @@
     "word": "The word in the session's name",
     "agent": "Agent: {{name}}",
     "idCodex": "Session {{id}} — codex resume {{id}}",
+    "idOpenCode": "Session {{id}} — opencode -s {{id}}",
     "idOnly": "Session {{id}}"
   },
   "presence": {

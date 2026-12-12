@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from coloqo import focus, trail
+from coloqo import agents, focus, trail
 from coloqo.api import Api, ColoqoError, NotLoggedIn, Project, session_id
 from coloqo.hooks import LOGIN_HINT
 
@@ -322,6 +322,9 @@ def watch(project_dir: str | None = None) -> None:
                     if line:
                         say(line)
         except NotLoggedIn:
+            if agents.current() is agents.Agent.OpenCode:
+                # The briefing already carries the login hint. Never wake a model for it.
+                return
             if not hinted:
                 say(LOGIN_HINT)
                 hinted = True

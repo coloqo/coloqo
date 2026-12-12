@@ -1,6 +1,6 @@
 """The agent's hooks: what the session learns at start, on each prompt, and when its work
-starts showing to the team (decisions 0006, 0023). The same hooks serve Claude Code, Codex and
-Qwen Code (decision 0035).
+starts showing to the team (decisions 0006, 0023). The same hooks serve Claude Code, Codex,
+Qwen Code and OpenCode.
 
 A hook never fails the session: on any problem it prints a short note or nothing and exits 0.
 """
@@ -102,6 +102,9 @@ def user_prompt_submit() -> None:
     if session:
         trail.prompt_arrived(session, str(data.get("prompt") or ""))
         trail.log_move(session, "p")
+    if agents.current() is agents.Agent.OpenCode and data.get("prompt") == "[SYSTEM NOTIFICATION]":
+        # The watch already filtered this event. Only record the origin and move above.
+        return
     if session and trail.is_pending(session) and not trail.is_done(session):
         line = task_reminder(session, _project(data))
         if line:

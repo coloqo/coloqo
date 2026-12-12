@@ -1,7 +1,7 @@
-"""The installer: Coloqo's hooks, MCP server and skills for Codex and Qwen Code (decision 0035).
+"""The installer: Coloqo's hooks, MCP server and skills for agents other than Claude Code.
 
 Claude Code gets all of it from its plugin. Codex and Qwen Code have no plugin that carries hooks,
-so ``coloqo install --agent codex|qwen`` writes it once per computer, at the user level, pinned to
+so the installer writes it once per computer, at the user level, pinned to
 the installer's own version, as the Claude Code plugin pins its commands. Running it again with a
 newer version is the update; entries of other tools in the same files are kept.
 """
@@ -173,15 +173,21 @@ def skill_text(name: str, agent: Agent) -> str:
         for command_name in SKILLS:
             text = text.replace(f"/coloqo:{command_name}", f"{prefix}coloqo-{command_name}")
         return text.replace("Claude Code session", "session")
-    source = (texts / f"{name}.md").read_text(encoding="utf-8")
+    description, body = command_text(name)
+    body = body.replace("$ARGUMENTS", "the text the user wrote after the skill's name")
+    return f"---\nname: coloqo-{name}\ndescription: {description}\n---\n\n{body}\n"
+
+
+def command_text(name: str) -> tuple[str, str]:
+    """Read the description and template shared by commands and skills."""
+    source = (files("coloqo") / "texts" / f"{name}.md").read_text(encoding="utf-8")
     _, front, body = source.split("---", 2)
     description = next(
         line.split(":", 1)[1].strip()
         for line in front.splitlines()
         if line.startswith("description:")
     )
-    body = body.strip().replace("$ARGUMENTS", "the text the user wrote after the skill's name")
-    return f"---\nname: coloqo-{name}\ndescription: {description}\n---\n\n{body}\n"
+    return description, body.strip()
 
 
 def write_skills(agent: Agent) -> list[Path]:
@@ -271,11 +277,34 @@ def install_qwen() -> list[str]:
     ]
 
 
+def install_opencode() -> list[str]:
+    """Install a server plugin and a skill without editing the user's JSON or JSONC."""
+    home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "opencode"
+    plugin = home / "plugins" / "coloqo.js"
+    skill = home / "skills" / "coloqo" / "SKILL.md"
+    try:
+        commands = []
+        for name in SKILLS:
+            description, body = command_text(name)
+            commands.append(dict(name=f"coloqo-{name}", description=description, body=body))
+        script = (files("coloqo") / "opencode.js").read_text(encoding="utf-8")
+        script = script.replace("coloqo@VERSION", f"coloqo@{__version__}")
+        for path, content in (
+            (skill, skill_text("coloqo", Agent.OpenCode)),
+            (plugin, script.replace("COMMANDS", json.dumps(commands, ensure_ascii=False))),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+    except OSError as error:
+        raise InstallError(f"Cannot install in {home}: {error}") from error
+    return [f"OpenCode 2 plugin, commands and MCP server: {plugin}", f"skill: {skill}"]
+
+
 def install(agent: Agent) -> list[str]:
     """Install Coloqo for the agent and return the lines to show the user, next steps included.
 
     Args:
-        agent: ``codex`` or ``qwen``.
+        agent: ``codex``, ``qwen`` or ``opencode``.
 
     Raises:
         InstallError: The agent is Claude Code, which takes the plugin, or a step failed.
@@ -284,11 +313,22 @@ def install(agent: Agent) -> list[str]:
         raise InstallError(
             "Claude Code takes the plugin: `/plugin install coloqo --marketplace coloqo/coloqo`"
         )
-    done = install_codex() if agent is Agent.Codex else install_qwen()
+    done = {
+        Agent.Codex: install_codex,
+        Agent.Qwen: install_qwen,
+        Agent.OpenCode: install_opencode,
+    }[agent]()
     lines = [f"Coloqo {__version__} for {agent}:", *(f"- {line}" for line in done), ""]
     lines.append("Next:")
     if not load_token(server_url()):
         lines.append("- log this computer in: `uvx coloqo login`")
+    if agent is Agent.OpenCode:
+        lines.append("- restart OpenCode 2 and use /coloqo-link in the project.")
+        lines.append(
+            "- live notifications can start a turn in the background. "
+            "Use /coloqo-focus quiet to mute them."
+        )
+        return lines
     approve = "the hooks" if agent is Agent.Codex else "the hooks and the MCP server"
     lines.append(f"- start {agent}, approve {approve} it asks about (`/hooks`), then restart it;")
     lines.append(

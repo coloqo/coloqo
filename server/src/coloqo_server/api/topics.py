@@ -125,7 +125,7 @@ class MessageOut(BaseModel):
         author: Pseudonym of the User on whose behalf it is written.
         assistant: Name of the Assistant that wrote it; ``None`` when the human wrote it.
         assistant_key: Its key.
-        agent: The agent its session runs in: ``claude``, ``codex`` or ``qwen`` (0035).
+        agent: The agent its session runs in: ``claude``, ``codex``, ``qwen`` or ``opencode``.
         to: Pseudonym of the addressee; ``None`` for everyone in the Topic.
         to_assistant: Name of the addressed Assistant, if a specific one.
         mentions: Pseudonyms of the people the Message mentions (decision 0040).
@@ -147,7 +147,7 @@ class MessageOut(BaseModel):
     author: str | None
     assistant: str | None
     assistant_key: str | None
-    agent: Literal["claude", "codex", "qwen"] | None = None
+    agent: Literal["claude", "codex", "qwen", "opencode"] | None = None
     to: str | None
     to_assistant: str | None
     mentions: list[str] = Field(default_factory=list)
@@ -183,7 +183,7 @@ class TopicOut(BaseModel):
         outcome: How it was settled.
         holder: Name of the holding Assistant.
         holder_key: Its key.
-        holder_agent: The agent its session runs in: ``claude``, ``codex`` or ``qwen`` (0035).
+        holder_agent: The holder's agent: ``claude``, ``codex``, ``qwen`` or ``opencode``.
         created_by: Pseudonym of whoever opened it.
         opened_by_agent: When an Assistant opened it, the agent its session runs in (0035);
             the first Message is the opener's.
@@ -221,9 +221,9 @@ class TopicOut(BaseModel):
     outcome: str
     holder: str | None
     holder_key: str | None
-    holder_agent: Literal["claude", "codex", "qwen"] | None = None
+    holder_agent: Literal["claude", "codex", "qwen", "opencode"] | None = None
     created_by: str | None
-    opened_by_agent: Literal["claude", "codex", "qwen"] | None = None
+    opened_by_agent: Literal["claude", "codex", "qwen", "opencode"] | None = None
     last_number: int
     turns_since_human: int
     turn_limit: int

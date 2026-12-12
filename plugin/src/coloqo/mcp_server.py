@@ -2,9 +2,11 @@
 
 import json
 import logging
+import re
 import tempfile
 import threading
 import time
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +91,20 @@ class SessionFromMeta:
         """
         params = ctx.params if isinstance(ctx.params, dict) else {}
         meta = params.get("_meta")
+        if agents.current() is agents.Agent.OpenCode:
+            session = meta.get("ai.opencode/sessionID") if isinstance(meta, dict) else None
+            if not isinstance(session, str) or not re.fullmatch(r"ses_[a-zA-Z0-9_-]+", session):
+                session = None
+            api = Api() if session else None
+            token = agents.opencode_session.set(session)
+            client = _request_api.set(api)
+            try:
+                return await call_next(ctx)
+            finally:
+                _request_api.reset(client)
+                agents.opencode_session.reset(token)
+                if api is not None:
+                    api.close()
         if isinstance(meta, dict):
             turn = meta.get("x-codex-turn-metadata")
             agents.seen(
@@ -102,6 +118,7 @@ mcp = MCPServer(
     name="coloqo", version=__version__, instructions=INSTRUCTIONS, middleware=[SessionFromMeta()]
 )
 
+_request_api: ContextVar[Api | None] = ContextVar("request_api", default=None)
 _api: Api | None = None
 _session: str | None = None
 
@@ -120,9 +137,13 @@ def _client() -> Api:
     """
     global _api, _session
     session = agents.session_id()
-    stale = _api is not None and session is not None and session != _session
-    if _api is None or _api.assistant_key is None or stale:
-        api = Api()
+    shared = agents.current() is agents.Agent.OpenCode
+    cached = _request_api.get() if shared else _api
+    if shared and cached is None:
+        raise ToolError("Missing OpenCode session ID. Update OpenCode and restart it.")
+    stale = not shared and session is not None and session != _session
+    if cached is None or cached.assistant_key is None or stale:
+        api = cached if shared and cached is not None else Api()
         try:
             api.register(Project.detect(), session)
         except NotLoggedIn as error:
@@ -133,10 +154,13 @@ def _client() -> Api:
             ) from error
         except ColoqoError as error:
             raise ToolError(str(error)) from error
+        if shared:
+            return api
         if _api is not None:
             _api.close()
         _api, _session = api, session
-    return _api
+        return api
+    return cached
 
 
 def _call(method: str, path: str, **kwargs: Any) -> Any:
@@ -1232,6 +1256,6 @@ def pulse(stop: threading.Event, seconds: float = PULSE_SECONDS) -> None:
 def run() -> None:
     """Serve the tools over stdio for the agent; with no monitor, keep the session's pulse."""
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    if agents.current() is not agents.Agent.Claude:
+    if agents.current() in (agents.Agent.Codex, agents.Agent.Qwen):
         threading.Thread(target=pulse, args=(threading.Event(),), daemon=True).start()
     mcp.run("stdio")

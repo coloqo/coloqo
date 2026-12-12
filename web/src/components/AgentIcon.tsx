@@ -2,13 +2,14 @@ import { useTranslation } from 'react-i18next'
 
 import claude from '../assets/agents/claude.png'
 import codex from '../assets/agents/codex.png'
+import opencode from '../assets/agents/opencode.svg'
 import qwen from '../assets/agents/qwen.png'
 import { AGENT_NAMES, type Agent } from '../lib/agents'
 
-const ICONS: Record<Agent, string> = { claude, codex, qwen }
+const ICONS: Record<Agent, string> = { claude, codex, qwen, opencode }
 
 /**
- * The icon of the agent a session runs in — Claude Code, Codex or Qwen Code — with its name on
+ * The icon of the agent a session runs in with its name on
  * hover (decision 0035). ``decorative`` hides it from assistive technology where the agent's name
  * is written beside it.
  */

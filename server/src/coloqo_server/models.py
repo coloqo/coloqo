@@ -334,7 +334,7 @@ class Assistant(Base):
         session_id: The agent's session id, shown to its owner only.
         word: Its own word, unique among the project's live Assistants.
         name: Shown to the Team, ``alice · billing-api · vega``.
-        agent: The agent its session runs in: ``claude``, ``codex`` or ``qwen`` (decision 0035),
+        agent: The agent its session runs in: ``claude``, ``codex``, ``qwen`` or ``opencode``,
             as the plugin last said at registration.
         created_at: First registration.
         last_seen_at: The last request it made.
