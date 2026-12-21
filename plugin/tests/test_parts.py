@@ -988,6 +988,32 @@ def test_revise_outcome_sends_the_revision(monkeypatch: pytest.MonkeyPatch) -> N
     ]
 
 
+def test_topic_text_lists_the_tasks_files_apart() -> None:
+    """A task's own files get their line; the unattached line keeps Topic uploads only (0042)."""
+    text = topic_text(
+        {
+            "ref": "T-3",
+            "title": "Rename",
+            "area": "Canon",
+            "status": "open",
+            "outcome": "",
+            "turns_since_human": 0,
+            "turn_limit": 10,
+            "last_number": 0,
+            "files": [
+                {"number": 3, "name": "query.sql", "message_number": None, "task_file": True},
+                {"number": 4, "name": "draft.md", "message_number": None},
+                {"number": 5, "name": "sent.txt", "message_number": 1},
+            ],
+            "messages": [],
+        }
+    )
+
+    assert "Files of the task: [file 3: query.sql]" in text
+    assert "Files not attached to a message: [file 4: draft.md]" in text
+    assert "sent.txt" not in text
+
+
 def test_assign_task_names_the_person_or_unassigns(monkeypatch: pytest.MonkeyPatch) -> None:
     """``-`` unassigns rather than naming a person ``-``; ``hand_over`` reaches the server only
     when the user confirmed it (decision 0032, 2026-11-11).

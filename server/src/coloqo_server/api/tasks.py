@@ -806,10 +806,10 @@ async def close_task(
     current = await db.get(Stage, task.stage_id)
     assert current is not None
     if CATEGORY[current.kind] == Category.Finished:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            {"code": "finished", "message": f"{label} is finished already: {task.outcome}"},
-        )
+        message = f"{label} is finished already: {task.outcome}"
+        if task.type == TaskType.Promise:
+            message += ". A closed promise's outcome is revisable: revise it, not a new task"
+        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "finished", "message": message})
     if not outcome.strip():
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,

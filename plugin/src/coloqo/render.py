@@ -252,7 +252,17 @@ def topic_text(topic: dict[str, Any], home: str | None = None) -> str:
     if not topic["messages"]:
         lines.append("(no new messages)")
         lines.append("")
-    unattached = [f for f in topic.get("files", []) if f.get("message_number") is None]
+    task_files = [f for f in topic.get("files", []) if f.get("task_file")]
+    unattached = [
+        f
+        for f in topic.get("files", [])
+        if f.get("message_number") is None and not f.get("task_file")
+    ]
+    if task_files:
+        lines.append(
+            "Files of the task: "
+            + ", ".join(f"[file {f['number']}: {f['name']}]" for f in task_files)
+        )
     if unattached:
         lines.append(
             "Files not attached to a message: "

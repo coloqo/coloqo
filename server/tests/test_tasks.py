@@ -1081,6 +1081,9 @@ def test_a_closed_promise_outcome_is_revisable(setup: Setup, new: tuple[Plugin, 
     )
     detail = setup.alice.get(path).json()
     revisions = [e for e in detail["timeline"] if e["kind"] == "revised"]
+    reclosed = alice.client.post(f"{path}/close", json={"outcome": "once more"})
+    done_task = alice.client.post(f"{_path(setup, task)}/close", json={"outcome": "done !20"})
+    task_reclosed = alice.client.post(f"{_path(setup, task)}/close", json={"outcome": "again"})
 
     assert by_other_assistant.json()["detail"]["code"] == "not_assignee"
     assert by_other_human.status_code == 403
@@ -1094,3 +1097,8 @@ def test_a_closed_promise_outcome_is_revisable(setup: Setup, new: tuple[Plugin, 
         ("Not delivered", "Delivered", "API not ready"),
         ("Delivered", "Withdrawn", "Shipped in !21 after all"),
     ]
+    assert reclosed.json()["detail"]["code"] == "finished"
+    assert "revisable" in reclosed.json()["detail"]["message"]
+    assert done_task.status_code == 200, done_task.text
+    assert task_reclosed.json()["detail"]["code"] == "finished"
+    assert "revisable" not in task_reclosed.json()["detail"]["message"]
