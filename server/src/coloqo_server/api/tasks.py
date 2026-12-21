@@ -18,9 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from coloqo_server.api.teams import find_area, team_for
 from coloqo_server.api.topics import (
     FEED_LIMIT,
+    FileOut,
     TopicDetail,
     assistants_by_id,
     feed,
+    file_outs,
     hold,
     post,
     pseudonyms,
@@ -34,6 +36,7 @@ from coloqo_server.models import (
     CATEGORY,
     Area,
     Category,
+    File,
     Member,
     MessageKind,
     Move,
@@ -167,7 +170,8 @@ class TimelineOut(BaseModel):
     Attributes:
         kind: ``created``, ``stage``, ``skipped``, ``assigned``, ``waiting``, ``resumed``,
             ``described``, ``linked``, ``retitled``, ``area``, ``period``, ``parent``,
-            ``child_in``, ``child_out``, ``delivery``, ``works_for``, ``closed``.
+            ``child_in``, ``child_out``, ``delivery``, ``works_for``, ``attached``, ``closed``,
+            ``revised``.
         author: Pseudonym of the human on whose behalf it happened; ``None`` for Coloqo.
         assistant: Name of the Assistant that did it, if any.
         data: What the kind carries.
@@ -187,11 +191,13 @@ class TaskDetail(TaskOut):
     Attributes:
         description: Markdown.
         timeline: Its timeline, oldest first.
+        files: The task's own files (decision 0042).
         topic: Its Topic with some Messages, if it has one.
     """
 
     description: str
     timeline: list[TimelineOut]
+    files: list[FileOut] = Field(default_factory=list)
     topic: TopicDetail | None
 
 
@@ -240,6 +246,7 @@ class TaskIn(BaseModel):
         period_end: A promise's last day.
         delivery: The task's meaning in the business's language (decision 0036).
         works_for: The number of the task whose delivery it works for.
+        files: Numbers of files uploaded to the Team to bind to the task (decision 0042).
     """
 
     area: str = Field(min_length=1, max_length=40)
@@ -254,6 +261,7 @@ class TaskIn(BaseModel):
     links: list[str] = Field(default_factory=list, max_length=20)
     delivery: str = Field(default="", max_length=2000)
     works_for: int | None = None
+    files: list[int] = Field(default_factory=list, max_length=20)
 
 
 class TakeIn(BaseModel):
@@ -322,6 +330,7 @@ class TaskPatch(BaseModel):
             parent (decision 0034).
         delivery: Its delivery's new text; empty clears it (decision 0036).
         works_for: The number of the task whose delivery it works for; ``null`` unlinks it.
+        files: Numbers of files uploaded to the Team to bind to the task (decision 0042).
     """
 
     title: str | None = Field(default=None, min_length=1, max_length=200)
@@ -332,6 +341,7 @@ class TaskPatch(BaseModel):
     parent: int | None = None
     delivery: str | None = Field(default=None, max_length=2000)
     works_for: int | None = None
+    files: list[int] | None = Field(default=None, max_length=20)
 
 
 class LinkIn(BaseModel):
@@ -796,10 +806,10 @@ async def close_task(
     current = await db.get(Stage, task.stage_id)
     assert current is not None
     if CATEGORY[current.kind] == Category.Finished:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            {"code": "finished", "message": f"{label} is finished already: {task.outcome}"},
-        )
+        message = f"{label} is finished already: {task.outcome}"
+        if task.type == TaskType.Promise:
+            message += ". A closed promise's outcome is revisable: revise it, not a new task"
+        raise HTTPException(status.HTTP_409_CONFLICT, {"code": "finished", "message": message})
     if not outcome.strip():
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -846,6 +856,97 @@ async def close_task(
     return recipients
 
 
+async def revise_outcome(
+    db: AsyncSession,
+    actor: Actor,
+    task: Task,
+    outcome: str,
+    cancelled: bool,
+    missed: bool,
+    label: str,
+) -> set[int]:
+    """Set a closed promise's outcome again; its history keeps the previous one (decision 0043).
+
+    The composition of a promise changes after it closes when its unfinished tasks move under
+    a successor; the outcome follows. Promises only: a finished task stays final.
+
+    Args:
+        db: Database session.
+        actor: The promise's assignee's Assistant, or the assignee in the web.
+        task: The task.
+        outcome: The new text, a line or two with the links.
+        cancelled: The promise is withdrawn.
+        missed: The promise is not delivered.
+        label: How the caller names the task.
+
+    Returns:
+        The Users who got events, to wake after the commit.
+
+    Raises:
+        HTTPException: 403 for a human but the assignee; 409 ``not_promise`` for a task,
+            ``not_finished`` for a promise that is not closed, ``not_assignee`` for another
+            Assistant; 422 without an outcome or without a finished stage of the kind asked.
+    """
+    if task.type != TaskType.Promise:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"code": "not_promise", "message": f"{label} is a task: a finished task is final"},
+        )
+    current = await db.get(Stage, task.stage_id)
+    assert current is not None
+    if CATEGORY[current.kind] != Category.Finished:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"code": "not_finished", "message": f"{label} is not finished: close it first"},
+        )
+    topic = await topic_of(db, task, lock=True)
+    if actor.assistant is None:
+        if task.assignee_id != actor.user.id:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, f"Only the assignee of {label} revises its outcome"
+            )
+    else:
+        need_assignees_assistant(actor, task, label, topic)
+    if not outcome.strip():
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Revise with an outcome: a line or two and the MR or issue link",
+        )
+    kind = (
+        StageKind.Withdrawn
+        if cancelled
+        else StageKind.NotDelivered
+        if missed
+        else StageKind.Delivered
+    )
+    stages = await stages_of(db, current.workflow_id)
+    stage = first_of_kind(stages, kind)
+    if stage is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"The workflow of {label} has no {kind} stage"
+        )
+    previous = task.outcome
+    task.stage_id = stage.id
+    task.outcome = outcome.strip()
+    record(
+        db,
+        task,
+        "revised",
+        actor,
+        {
+            "from": current.name,
+            "to": stage.name,
+            "kind": stage.kind.value,
+            "outcome": task.outcome,
+            "previous": previous,
+        },
+    )
+    recipients = await task_event(db, actor, task, "revised", outcome=task.outcome)
+    if topic is not None:
+        topic.outcome = task.outcome
+    return recipients
+
+
 async def detail(
     request: Request,
     db: AsyncSession,
@@ -854,7 +955,7 @@ async def detail(
     limit: int = 50,
     from_unread: bool = False,
 ) -> TaskDetail:
-    """Build a task with its description, timeline and Topic.
+    """Build a task with its description, timeline, own files and Topic.
 
     Args:
         request: The incoming request, for the instance's settings.
@@ -870,10 +971,14 @@ async def detail(
     if topic is not None:
         messages = await feed(db, actor, topic, None, None, limit, from_unread)
         shown = await topic_detail(request, db, actor, topic, messages)
+    file_rows = list(
+        await db.scalars(select(File).where(File.task_id == task.id).order_by(File.number))
+    )
     return TaskDetail(
         **summary.model_dump(),
         description=task.description,
         timeline=await timeline(db, task),
+        files=await file_outs(db, file_rows, request.app.state.settings.preview_max_bytes),
         topic=shown,
     )
 
@@ -1007,6 +1112,56 @@ async def list_tasks(
     return await task_outs(db, tasks)
 
 
+async def bind_files(
+    db: AsyncSession, actor: Actor, team_id: int, task: Task, numbers: list[int]
+) -> None:
+    """Bind uploaded files to a task, keeping the ones it has (decision 0042).
+
+    Args:
+        db: Database session.
+        actor: Who binds them.
+        team_id: The Team.
+        task: The task.
+        numbers: Numbers of files of the Team, uploaded and not bound yet.
+
+    Raises:
+        HTTPException: 422 when there is no such file in the Team; 409 when a file is shared
+            already; 403 when a file was uploaded by someone else.
+    """
+    unique = list(dict.fromkeys(numbers))
+    if not unique:
+        return
+    rows = list(
+        await db.scalars(
+            select(File).where(File.team_id == team_id, File.number.in_(unique)).with_for_update()
+        )
+    )
+    by_number = {f.number: f for f in rows}
+    bound = []
+    for number in unique:
+        file = by_number.get(number)
+        if file is None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, f"There is no file {number} in the Team"
+            )
+        if file.topic_id is not None or file.task_id is not None or file.message_id is not None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"file {number} is shared already: bind only a file uploaded for this",
+            )
+        if file.uploaded_by != actor.user.id:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"Only the uploader binds file {number}")
+        file.task_id = task.id
+        bound.append(file)
+    record(
+        db,
+        task,
+        "attached",
+        actor,
+        {"files": [{"number": f.number, "name": f.name} for f in bound]},
+    )
+
+
 @router.post("/team/{team}/task", status_code=status.HTTP_201_CREATED)
 async def create_task(
     request: Request, team: str, body: TaskIn, actor: ActorDep, db: DB
@@ -1024,8 +1179,9 @@ async def create_task(
         db: Database session.
 
     Raises:
-        HTTPException: 404 when there is no such Team, Area, parent, source or task to work for;
-            403 when the caller may not write there; 409 ``no_tracker`` without the tracker;
+        HTTPException: 404 when there is no such Team, Area, parent, source, task to work for
+            or file; 403 when the caller may not write there, or a file was uploaded by
+            someone else; 409 ``no_tracker`` without the tracker, or a file shared already;
             422 for an unknown assignee or a parent that cannot hold it.
     """
     require_reader(actor)
@@ -1072,6 +1228,7 @@ async def create_task(
         await check_delivery(db, task)
     for key in body.links:
         await add_link(db, actor, task, key)
+    await bind_files(db, actor, locked.id, task, body.files)
     recipients = await task_event(db, actor, task, "created")
     await db.commit()
     request.app.state.bus.wake(recipients)
@@ -1149,6 +1306,8 @@ async def edit_task(
 ) -> TaskOut:
     """Edit a task's title, description, Area, period or parent; the timeline keeps each change.
 
+    ``files`` binds files uploaded to the Team to the task (decision 0042).
+
     Args:
         request: The incoming request.
         team: The Team's slug.
@@ -1158,9 +1317,10 @@ async def edit_task(
         db: Database session.
 
     Raises:
-        HTTPException: 404 when there is no such task, Area, parent or task to work for; 403
-            when the caller may not write there; 409 ``no_tracker`` for a move or a link without
-            the tracker; 422 for a parent that cannot hold it (decision 0034) or a delivery the
+        HTTPException: 404 when there is no such task, Area, parent, task to work for or file;
+            403 when the caller may not write there, or a file was uploaded by someone else;
+            409 ``no_tracker`` for a move or a link without the tracker, or a file shared
+            already; 422 for a parent that cannot hold it (decision 0034) or a delivery the
             rules refuse (decision 0036).
     """
     task, found = await task_for(db, team, number, actor, write=True)
@@ -1203,6 +1363,8 @@ async def edit_task(
             task.area_id = area.id
             if topic is not None:
                 topic.area_id = area.id
+    if body.files:
+        await bind_files(db, actor, found.id, task, body.files)
     more = {"parent_from": moved["from"], "parent_to": moved["to"]} if moved else {}
     recipients = await task_event(db, actor, task, "edited", **more)
     await db.commit()
@@ -1697,6 +1859,42 @@ async def close(
         body.cancelled,
         f"{found.slug}/{ref(task.number)}",
         missed=body.missed,
+    )
+    await db.commit()
+    request.app.state.bus.wake(recipients)
+    (out,) = await task_outs(db, [task])
+    return out
+
+
+@router.post("/team/{team}/task/{number}/outcome")
+async def revise(
+    request: Request, team: str, number: int, body: CloseIn, actor: ActorDep, db: DB
+) -> TaskOut:
+    """Set a closed promise's outcome again; its history keeps the previous one (decision 0043).
+
+    Args:
+        request: The incoming request.
+        team: The Team's slug.
+        number: The promise's number.
+        body: The new outcome, and whether it is withdrawn or not delivered.
+        actor: The promise's assignee's Assistant, or the assignee in the web.
+        db: Database session.
+
+    Raises:
+        HTTPException: 404 when there is no such promise; 403 for a human but the assignee or
+            when the caller may not write there; 409 ``not_promise`` for a task,
+            ``not_finished`` for a promise that is not closed, ``not_assignee`` for another
+            Assistant; 422 without an outcome.
+    """
+    task, found = await task_for(db, team, number, actor, write=True)
+    recipients = await revise_outcome(
+        db,
+        actor,
+        task,
+        body.outcome,
+        body.cancelled,
+        body.missed,
+        f"{found.slug}/{ref(task.number)}",
     )
     await db.commit()
     request.app.state.bus.wake(recipients)

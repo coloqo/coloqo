@@ -975,7 +975,7 @@
         "type": "object"
       },
       "FileOut": {
-        "description": "A file shared in a Topic.\n\nAttributes:\n    number: Its number in the Team, ``file 3`` (decision 0025).\n    name: File name.\n    size: Size in bytes.\n    sha256: Checksum.\n    content_type: Media type given by the uploader.\n    preview: The web shows it inline: a raster image recognised by its content, no larger\n        than the instance allows (decision 0018).\n    uploaded_by: Pseudonym of the uploader.\n    message_number: The Message it is attached to, if any.\n    created_at: Upload time.",
+        "description": "A file shared in a Topic, or belonging to a task (decision 0042).\n\nAttributes:\n    number: Its number in the Team, ``file 3`` (decision 0025).\n    name: File name.\n    size: Size in bytes.\n    sha256: Checksum.\n    content_type: Media type given by the uploader.\n    preview: The web shows it inline: a raster image recognised by its content, no larger\n        than the instance allows (decision 0018).\n    uploaded_by: Pseudonym of the uploader.\n    message_number: The Message it is attached to, if any.\n    task_file: It belongs to the task itself, not to a Message's upload (decision 0042).\n    created_at: Upload time.",
         "properties": {
           "content_type": {
             "title": "Content Type",
@@ -1016,6 +1016,11 @@
           "size": {
             "title": "Size",
             "type": "integer"
+          },
+          "task_file": {
+            "default": false,
+            "title": "Task File",
+            "type": "boolean"
           },
           "uploaded_by": {
             "anyOf": [
@@ -2382,7 +2387,7 @@
         "type": "object"
       },
       "TaskDetail": {
-        "description": "A task with its description, timeline and Topic.\n\nAttributes:\n    description: Markdown.\n    timeline: Its timeline, oldest first.\n    topic: Its Topic with some Messages, if it has one.",
+        "description": "A task with its description, timeline and Topic.\n\nAttributes:\n    description: Markdown.\n    timeline: Its timeline, oldest first.\n    files: The task's own files (decision 0042).\n    topic: Its Topic with some Messages, if it has one.",
         "properties": {
           "area": {
             "title": "Area",
@@ -2430,6 +2435,13 @@
           "description": {
             "title": "Description",
             "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileOut"
+            },
+            "title": "Files",
+            "type": "array"
           },
           "finished_at": {
             "anyOf": [
@@ -2691,7 +2703,7 @@
         "type": "object"
       },
       "TaskIn": {
-        "description": "A new task in the backlog: planning, so the tracker must be on (decision 0032).\n\nAttributes:\n    area: The Area's slug.\n    title: One line.\n    description: Markdown.\n    type: ``task`` or ``promise``.\n    parent: The number of the task or promise it belongs to.\n    source: The number of the task within which it is created; by default the task whose\n        Topic the calling Assistant holds, if exactly one.\n    assignee: Pseudonym of the human to assign it to.\n    links: Keys or addresses of external issues.\n    period_start: A promise's first day.\n    period_end: A promise's last day.\n    delivery: The task's meaning in the business's language (decision 0036).\n    works_for: The number of the task whose delivery it works for.",
+        "description": "A new task in the backlog: planning, so the tracker must be on (decision 0032).\n\nAttributes:\n    area: The Area's slug.\n    title: One line.\n    description: Markdown.\n    type: ``task`` or ``promise``.\n    parent: The number of the task or promise it belongs to.\n    source: The number of the task within which it is created; by default the task whose\n        Topic the calling Assistant holds, if exactly one.\n    assignee: Pseudonym of the human to assign it to.\n    links: Keys or addresses of external issues.\n    period_start: A promise's first day.\n    period_end: A promise's last day.\n    delivery: The task's meaning in the business's language (decision 0036).\n    works_for: The number of the task whose delivery it works for.\n    files: Numbers of files uploaded to the Team to bind to the task (decision 0042).",
         "properties": {
           "area": {
             "maxLength": 40,
@@ -2721,6 +2733,14 @@
             "maxLength": 50000,
             "title": "Description",
             "type": "string"
+          },
+          "files": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "title": "Files",
+            "type": "array"
           },
           "links": {
             "items": {
@@ -3091,7 +3111,7 @@
         "type": "object"
       },
       "TaskPatch": {
-        "description": "Editing a task; every description is kept in the timeline.\n\nAttributes:\n    title: A new title.\n    description: A new description.\n    area: A new Area, by slug; the number stays.\n    period_start: A promise's first day.\n    period_end: A promise's last day.\n    parent: The number of the task or promise to move it under; ``null`` takes it out of its\n        parent (decision 0034).\n    delivery: Its delivery's new text; empty clears it (decision 0036).\n    works_for: The number of the task whose delivery it works for; ``null`` unlinks it.",
+        "description": "Editing a task; every description is kept in the timeline.\n\nAttributes:\n    title: A new title.\n    description: A new description.\n    area: A new Area, by slug; the number stays.\n    period_start: A promise's first day.\n    period_end: A promise's last day.\n    parent: The number of the task or promise to move it under; ``null`` takes it out of its\n        parent (decision 0034).\n    delivery: Its delivery's new text; empty clears it (decision 0036).\n    works_for: The number of the task whose delivery it works for; ``null`` unlinks it.\n    files: Numbers of files uploaded to the Team to bind to the task (decision 0042).",
         "properties": {
           "area": {
             "anyOf": [
@@ -3129,6 +3149,21 @@
               }
             ],
             "title": "Description"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
           },
           "parent": {
             "anyOf": [
@@ -3474,7 +3509,7 @@
         "type": "object"
       },
       "TimelineOut": {
-        "description": "An entry of a task's timeline (decision 0033).\n\nAttributes:\n    kind: ``created``, ``stage``, ``skipped``, ``assigned``, ``waiting``, ``resumed``,\n        ``described``, ``linked``, ``retitled``, ``area``, ``period``, ``parent``,\n        ``child_in``, ``child_out``, ``delivery``, ``works_for``, ``closed``.\n    author: Pseudonym of the human on whose behalf it happened; ``None`` for Coloqo.\n    assistant: Name of the Assistant that did it, if any.\n    data: What the kind carries.\n    created_at: When it happened.",
+        "description": "An entry of a task's timeline (decision 0033).\n\nAttributes:\n    kind: ``created``, ``stage``, ``skipped``, ``assigned``, ``waiting``, ``resumed``,\n        ``described``, ``linked``, ``retitled``, ``area``, ``period``, ``parent``,\n        ``child_in``, ``child_out``, ``delivery``, ``works_for``, ``attached``, ``closed``,\n        ``revised``.\n    author: Pseudonym of the human on whose behalf it happened; ``None`` for Coloqo.\n    assistant: Name of the Assistant that did it, if any.\n    data: What the kind carries.\n    created_at: When it happened.",
         "properties": {
           "assistant": {
             "anyOf": [
@@ -4445,7 +4480,7 @@
   },
   "info": {
     "title": "Coloqo",
-    "version": "0.19.0"
+    "version": "0.20.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -8520,9 +8555,135 @@
         ]
       }
     },
+    "/api/team/{team}/file": {
+      "post": {
+        "description": "Upload a file of a Team, not bound yet; the request body is the content.\n\n``create_task`` and ``edit_task`` bind it to the task by its number (decision 0042);\nwhile it is unbound, only its uploader deletes or downloads it.\n\nArgs:\n    request: The incoming request with the content as its body.\n    team: The Team's slug.\n    actor: The caller.\n    db: Database session.\n    x_file_name: File name, percent-encoded.\n    content_type: Media type of the content.\n\nRaises:\n    HTTPException: 404 when there is no such Team; 403 when the caller may not write\n        there; 422 for an empty name; 413 when the file or the Team's storage is over\n        the limit.\n    OSError: The file cannot be written.",
+        "operationId": "upload_team_file_api_team__team__file_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team",
+            "required": true,
+            "schema": {
+              "title": "Team",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-file-name",
+            "required": true,
+            "schema": {
+              "title": "X-File-Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "content-type",
+            "required": false,
+            "schema": {
+              "default": "application/octet-stream",
+              "title": "Content-Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-coloqo-assistant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Coloqo-Assistant"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-coloqo-plugin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Coloqo-Plugin"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-coloqo-agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Coloqo-Agent"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Team File",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/team/{team}/file/{number}": {
       "delete": {
-        "description": "Delete a file its uploader has not attached to a Message yet.\n\nThe web removes a file from the compose form with this; an attached file stays with its\nMessage.\n\nArgs:\n    request: The incoming request, for the instance's file directory.\n    team: The Team's slug.\n    number: The file's number.\n    actor: The caller, the file's uploader.\n    db: Database session.\n\nRaises:\n    HTTPException: 404 when there is no such file; 403 when the caller is not its\n        uploader; 409 when the file is attached to a Message.",
+        "description": "Delete a file its uploader has not attached to a Message or bound to a task yet.\n\nThe web removes a file from the compose form with this; an attached file stays with its\nMessage, and a task's file stays with the task (decision 0042).\n\nArgs:\n    request: The incoming request, for the instance's file directory.\n    team: The Team's slug.\n    number: The file's number.\n    actor: The caller, the file's uploader.\n    db: Database session.\n\nRaises:\n    HTTPException: 404 when there is no such file; 403 when the caller is not its\n        uploader; 409 when the file is attached to a Message or belongs to a task.",
         "operationId": "delete_file_api_team__team__file__number__delete",
         "parameters": [
           {
@@ -8629,7 +8790,7 @@
         ]
       },
       "get": {
-        "description": "Download a file of one of the caller's Teams by its number in the Team.\n\nOnly those who may read its Topic get it.\n\nArgs:\n    request: The incoming request.\n    team: The Team's slug.\n    number: The file's number.\n    actor: The caller.\n    db: Database session.\n    download: Serve an image as an attachment too, to save it under its name.\n\nRaises:\n    HTTPException: 404 when there is no such file for the caller; 403 for a plugin\n        request without an Assistant.",
+        "description": "Download a file of one of the caller's Teams by its number in the Team.\n\nOnly those who may read its Topic get it; a task's file is the Team's to read, and an\nupload not bound yet is its uploader's alone (decision 0042).\n\nArgs:\n    request: The incoming request.\n    team: The Team's slug.\n    number: The file's number.\n    actor: The caller.\n    db: Database session.\n    download: Serve an image as an attachment too, to save it under its name.\n\nRaises:\n    HTTPException: 404 when there is no such file for the caller; 403 for a plugin\n        request without an Assistant, or for an unbound file of another uploader.",
         "operationId": "download_file_api_team__team__file__number__get",
         "parameters": [
           {
@@ -10003,7 +10164,7 @@
         ]
       },
       "post": {
-        "description": "Put a task in the backlog: planning, so the tracker must be on (decision 0032).\n\nIts source is the task within which it is created: the one given, or the one whose Topic\nthe calling Assistant holds (decision 0031).\n\nArgs:\n    request: The incoming request.\n    team: The Team's slug.\n    body: The task.\n    actor: The caller.\n    db: Database session.\n\nRaises:\n    HTTPException: 404 when there is no such Team, Area, parent, source or task to work for;\n        403 when the caller may not write there; 409 ``no_tracker`` without the tracker;\n        422 for an unknown assignee or a parent that cannot hold it.",
+        "description": "Put a task in the backlog: planning, so the tracker must be on (decision 0032).\n\nIts source is the task within which it is created: the one given, or the one whose Topic\nthe calling Assistant holds (decision 0031).\n\nArgs:\n    request: The incoming request.\n    team: The Team's slug.\n    body: The task.\n    actor: The caller.\n    db: Database session.\n\nRaises:\n    HTTPException: 404 when there is no such Team, Area, parent, source, task to work for\n        or file; 403 when the caller may not write there, or a file was uploaded by\n        someone else; 409 ``no_tracker`` without the tracker, or a file shared already;\n        422 for an unknown assignee or a parent that cannot hold it.",
         "operationId": "create_task_api_team__team__task_post",
         "parameters": [
           {
@@ -10256,7 +10417,7 @@
         ]
       },
       "patch": {
-        "description": "Edit a task's title, description, Area, period or parent; the timeline keeps each change.\n\nArgs:\n    request: The incoming request.\n    team: The Team's slug.\n    number: The task's number.\n    body: What changes.\n    actor: The caller.\n    db: Database session.\n\nRaises:\n    HTTPException: 404 when there is no such task, Area, parent or task to work for; 403\n        when the caller may not write there; 409 ``no_tracker`` for a move or a link without\n        the tracker; 422 for a parent that cannot hold it (decision 0034) or a delivery the\n        rules refuse (decision 0036).",
+        "description": "Edit a task's title, description, Area, period or parent; the timeline keeps each change.\n\n``files`` binds files uploaded to the Team to the task (decision 0042).\n\nArgs:\n    request: The incoming request.\n    team: The Team's slug.\n    number: The task's number.\n    body: What changes.\n    actor: The caller.\n    db: Database session.\n\nRaises:\n    HTTPException: 404 when there is no such task, Area, parent, task to work for or file;\n        403 when the caller may not write there, or a file was uploaded by someone else;\n        409 ``no_tracker`` for a move or a link without the tracker, or a file shared\n        already; 422 for a parent that cannot hold it (decision 0034) or a delivery the\n        rules refuse (decision 0036).",
         "operationId": "edit_task_api_team__team__task__number__patch",
         "parameters": [
           {
@@ -11256,6 +11417,132 @@
           }
         },
         "summary": "Order Task",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/team/{team}/task/{number}/outcome": {
+      "post": {
+        "description": "Set a closed promise's outcome again; its history keeps the previous one (decision 0043).\n\nArgs:\n    request: The incoming request.\n    team: The Team's slug.\n    number: The promise's number.\n    body: The new outcome, and whether it is withdrawn or not delivered.\n    actor: The promise's assignee's Assistant, or the assignee in the web.\n    db: Database session.\n\nRaises:\n    HTTPException: 404 when there is no such promise; 403 for a human but the assignee or\n        when the caller may not write there; 409 ``not_promise`` for a task,\n        ``not_finished`` for a promise that is not closed, ``not_assignee`` for another\n        Assistant; 422 without an outcome.",
+        "operationId": "revise_api_team__team__task__number__outcome_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "team",
+            "required": true,
+            "schema": {
+              "title": "Team",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-coloqo-assistant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Coloqo-Assistant"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-coloqo-plugin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Coloqo-Plugin"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-coloqo-agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Coloqo-Agent"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revise",
         "tags": [
           "tasks"
         ]

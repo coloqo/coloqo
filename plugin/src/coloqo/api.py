@@ -253,6 +253,31 @@ class Api:
                 },
             )
 
+    def upload_team(self, team: str, path: Path) -> dict:
+        """Upload a local file into the Team, not bound yet (decision 0042).
+
+        ``create_task`` and ``edit_task`` bind it to the task by its number.
+
+        Args:
+            team: The Team's slug.
+            path: The file.
+
+        Raises:
+            OSError: The file cannot be read.
+            NotLoggedIn: The token is missing, invalid or revoked.
+            ColoqoError: The server refused the file or could not be reached.
+        """
+        with path.open("rb") as content:
+            return self.request(
+                "POST",
+                f"/team/{team}/file",
+                content=content,
+                headers={
+                    "X-File-Name": quote(path.name),
+                    "Content-Type": "application/octet-stream",
+                },
+            )
+
     def download(self, team: str, number: int, folder: Path, target: Path | None = None) -> Path:
         """Download a file of a Team and return where it was written.
 

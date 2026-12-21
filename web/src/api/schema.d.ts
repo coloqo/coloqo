@@ -1097,6 +1097,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/team/{team}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Team File
+         * @description Upload a file of a Team, not bound yet; the request body is the content.
+         *
+         *     ``create_task`` and ``edit_task`` bind it to the task by its number (decision 0042);
+         *     while it is unbound, only its uploader deletes or downloads it.
+         *
+         *     Args:
+         *         request: The incoming request with the content as its body.
+         *         team: The Team's slug.
+         *         actor: The caller.
+         *         db: Database session.
+         *         x_file_name: File name, percent-encoded.
+         *         content_type: Media type of the content.
+         *
+         *     Raises:
+         *         HTTPException: 404 when there is no such Team; 403 when the caller may not write
+         *             there; 422 for an empty name; 413 when the file or the Team's storage is over
+         *             the limit.
+         *         OSError: The file cannot be written.
+         */
+        post: operations["upload_team_file_api_team__team__file_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/team/{team}/file/{number}": {
         parameters: {
             query?: never;
@@ -1108,7 +1145,8 @@ export interface paths {
          * Download File
          * @description Download a file of one of the caller's Teams by its number in the Team.
          *
-         *     Only those who may read its Topic get it.
+         *     Only those who may read its Topic get it; a task's file is the Team's to read, and an
+         *     upload not bound yet is its uploader's alone (decision 0042).
          *
          *     Args:
          *         request: The incoming request.
@@ -1120,17 +1158,17 @@ export interface paths {
          *
          *     Raises:
          *         HTTPException: 404 when there is no such file for the caller; 403 for a plugin
-         *             request without an Assistant.
+         *             request without an Assistant, or for an unbound file of another uploader.
          */
         get: operations["download_file_api_team__team__file__number__get"];
         put?: never;
         post?: never;
         /**
          * Delete File
-         * @description Delete a file its uploader has not attached to a Message yet.
+         * @description Delete a file its uploader has not attached to a Message or bound to a task yet.
          *
          *     The web removes a file from the compose form with this; an attached file stays with its
-         *     Message.
+         *     Message, and a task's file stays with the task (decision 0042).
          *
          *     Args:
          *         request: The incoming request, for the instance's file directory.
@@ -1141,7 +1179,7 @@ export interface paths {
          *
          *     Raises:
          *         HTTPException: 404 when there is no such file; 403 when the caller is not its
-         *             uploader; 409 when the file is attached to a Message.
+         *             uploader; 409 when the file is attached to a Message or belongs to a task.
          */
         delete: operations["delete_file_api_team__team__file__number__delete"];
         options?: never;
@@ -1451,8 +1489,9 @@ export interface paths {
          *         db: Database session.
          *
          *     Raises:
-         *         HTTPException: 404 when there is no such Team, Area, parent, source or task to work for;
-         *             403 when the caller may not write there; 409 ``no_tracker`` without the tracker;
+         *         HTTPException: 404 when there is no such Team, Area, parent, source, task to work for
+         *             or file; 403 when the caller may not write there, or a file was uploaded by
+         *             someone else; 409 ``no_tracker`` without the tracker, or a file shared already;
          *             422 for an unknown assignee or a parent that cannot hold it.
          */
         post: operations["create_task_api_team__team__task_post"];
@@ -1495,6 +1534,8 @@ export interface paths {
          * Edit Task
          * @description Edit a task's title, description, Area, period or parent; the timeline keeps each change.
          *
+         *     ``files`` binds files uploaded to the Team to the task (decision 0042).
+         *
          *     Args:
          *         request: The incoming request.
          *         team: The Team's slug.
@@ -1504,9 +1545,10 @@ export interface paths {
          *         db: Database session.
          *
          *     Raises:
-         *         HTTPException: 404 when there is no such task, Area, parent or task to work for; 403
-         *             when the caller may not write there; 409 ``no_tracker`` for a move or a link without
-         *             the tracker; 422 for a parent that cannot hold it (decision 0034) or a delivery the
+         *         HTTPException: 404 when there is no such task, Area, parent, task to work for or file;
+         *             403 when the caller may not write there, or a file was uploaded by someone else;
+         *             409 ``no_tracker`` for a move or a link without the tracker, or a file shared
+         *             already; 422 for a parent that cannot hold it (decision 0034) or a delivery the
          *             rules refuse (decision 0036).
          */
         patch: operations["edit_task_api_team__team__task__number__patch"];
@@ -1742,6 +1784,40 @@ export interface paths {
          *             without the tracker; 422 without exactly one of ``before`` and ``after``.
          */
         post: operations["order_task_api_team__team__task__number__order_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/team/{team}/task/{number}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revise
+         * @description Set a closed promise's outcome again; its history keeps the previous one (decision 0043).
+         *
+         *     Args:
+         *         request: The incoming request.
+         *         team: The Team's slug.
+         *         number: The promise's number.
+         *         body: The new outcome, and whether it is withdrawn or not delivered.
+         *         actor: The promise's assignee's Assistant, or the assignee in the web.
+         *         db: Database session.
+         *
+         *     Raises:
+         *         HTTPException: 404 when there is no such promise; 403 for a human but the assignee or
+         *             when the caller may not write there; 409 ``not_promise`` for a task,
+         *             ``not_finished`` for a promise that is not closed, ``not_assignee`` for another
+         *             Assistant; 422 without an outcome.
+         */
+        post: operations["revise_api_team__team__task__number__outcome_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2792,7 +2868,7 @@ export interface components {
         };
         /**
          * FileOut
-         * @description A file shared in a Topic.
+         * @description A file shared in a Topic, or belonging to a task (decision 0042).
          *
          *     Attributes:
          *         number: Its number in the Team, ``file 3`` (decision 0025).
@@ -2804,6 +2880,7 @@ export interface components {
          *             than the instance allows (decision 0018).
          *         uploaded_by: Pseudonym of the uploader.
          *         message_number: The Message it is attached to, if any.
+         *         task_file: It belongs to the task itself, not to a Message's upload (decision 0042).
          *         created_at: Upload time.
          */
         FileOut: {
@@ -2826,6 +2903,11 @@ export interface components {
             sha256: string;
             /** Size */
             size: number;
+            /**
+             * Task File
+             * @default false
+             */
+            task_file?: boolean;
             /** Uploaded By */
             uploaded_by: string | null;
         };
@@ -3583,6 +3665,7 @@ export interface components {
          *     Attributes:
          *         description: Markdown.
          *         timeline: Its timeline, oldest first.
+         *         files: The task's own files (decision 0042).
          *         topic: Its Topic with some Messages, if it has one.
          */
         TaskDetail: {
@@ -3607,6 +3690,8 @@ export interface components {
             delivery?: string;
             /** Description */
             description: string;
+            /** Files */
+            files?: components["schemas"]["FileOut"][];
             /** Finished At */
             finished_at: string | null;
             /** Has Topic */
@@ -3686,6 +3771,7 @@ export interface components {
          *         period_end: A promise's last day.
          *         delivery: The task's meaning in the business's language (decision 0036).
          *         works_for: The number of the task whose delivery it works for.
+         *         files: Numbers of files uploaded to the Team to bind to the task (decision 0042).
          */
         TaskIn: {
             /** Area */
@@ -3702,6 +3788,8 @@ export interface components {
              * @default
              */
             description?: string;
+            /** Files */
+            files?: number[];
             /** Links */
             links?: string[];
             /** Parent */
@@ -3852,6 +3940,7 @@ export interface components {
          *             parent (decision 0034).
          *         delivery: Its delivery's new text; empty clears it (decision 0036).
          *         works_for: The number of the task whose delivery it works for; ``null`` unlinks it.
+         *         files: Numbers of files uploaded to the Team to bind to the task (decision 0042).
          */
         TaskPatch: {
             /** Area */
@@ -3860,6 +3949,8 @@ export interface components {
             delivery?: string | null;
             /** Description */
             description?: string | null;
+            /** Files */
+            files?: number[] | null;
             /** Parent */
             parent?: number | null;
             /** Period End */
@@ -4044,7 +4135,8 @@ export interface components {
          *     Attributes:
          *         kind: ``created``, ``stage``, ``skipped``, ``assigned``, ``waiting``, ``resumed``,
          *             ``described``, ``linked``, ``retitled``, ``area``, ``period``, ``parent``,
-         *             ``child_in``, ``child_out``, ``delivery``, ``works_for``, ``closed``.
+         *             ``child_in``, ``child_out``, ``delivery``, ``works_for``, ``attached``, ``closed``,
+         *             ``revised``.
          *         author: Pseudonym of the human on whose behalf it happened; ``None`` for Coloqo.
          *         assistant: Name of the Assistant that did it, if any.
          *         data: What the kind carries.
@@ -5970,6 +6062,44 @@ export interface operations {
             };
         };
     };
+    upload_team_file_api_team__team__file_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "x-file-name": string;
+                "content-type"?: string;
+                authorization?: string | null;
+                "x-coloqo-assistant"?: string | null;
+                "x-coloqo-plugin"?: string | null;
+                "x-coloqo-agent"?: string | null;
+            };
+            path: {
+                team: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_file_api_team__team__file__number__get: {
         parameters: {
             query?: {
@@ -6809,6 +6939,47 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["OrderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revise_api_team__team__task__number__outcome_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-coloqo-assistant"?: string | null;
+                "x-coloqo-plugin"?: string | null;
+                "x-coloqo-agent"?: string | null;
+            };
+            path: {
+                team: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloseIn"];
             };
         };
         responses: {

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import { api, call, topicPath, type TaskDetail, type TeamDetail, type TimelineEntry } from '../api/client'
+import { useMe } from '../api/queries'
 import { issueLink } from '../lib/format'
 import { Markdown } from './Markdown'
 import { Time } from './Time'
@@ -114,6 +115,14 @@ export function TimelineText({ entry }: { entry: TimelineEntry }) {
       return <>{t('timeline.resumed')}</>
     case 'closed':
       return <>{t('timeline.closed', { to: data.to })}</>
+    // A file bound to the task itself (decision 0042).
+    case 'attached': {
+      const files = (entry.data as { files?: { number: number; name: string }[] }).files ?? []
+      return <>{t('timeline.attached', { files: files.map((file) => `file ${file.number} ${file.name}`).join(', ') })}</>
+    }
+    // A closed promise's outcome set again (decision 0043).
+    case 'revised':
+      return <>{t('timeline.revised', { to: data.to })}</>
     default:
       return <>{entry.kind}</>
   }
@@ -136,7 +145,28 @@ export function TimelineLine({ entry }: { entry: TimelineEntry }) {
 export function TaskPanel({ task, team }: { task: TaskDetail; team?: TeamDetail }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const { data: me } = useMe()
   const finished = task.category === 'finished'
+  // A closed promise's outcome is revisable, by its assignee alone (decision 0043).
+  const revisable = task.type === 'promise' && finished && !!me && me.pseudonym === task.assignee
+  const [revising, setRevising] = useState(false)
+  const [outcomeText, setOutcomeText] = useState('')
+  const [kind, setKind] = useState('delivered')
+  const revise = useMutation({
+    mutationFn: () =>
+      call(
+        api.POST('/api/team/{team}/task/{number}/outcome', {
+          params: { path: { team: task.team, number: task.number } },
+          body: { outcome: outcomeText, cancelled: kind === 'withdrawn', missed: kind === 'not_delivered' },
+        }),
+      ),
+    onSuccess: () => {
+      setRevising(false)
+      void queryClient.invalidateQueries({ queryKey: ['task', task.team] })
+      void queryClient.invalidateQueries({ queryKey: ['tasks', task.team] })
+      void queryClient.invalidateQueries({ queryKey: ['board', task.team] })
+    },
+  })
   const assign = useMutation({
     mutationFn: ({ assignee, handOver }: { assignee: string; handOver: boolean }) =>
       call(
@@ -228,7 +258,56 @@ export function TaskPanel({ task, team }: { task: TaskDetail; team?: TeamDetail 
         {(task.period_start || task.period_end) &&
           row(t('task.period'), `${task.period_start ?? '…'} — ${task.period_end ?? '…'}`)}
         {task.progress && row(t('task.progress'), <Progress done={task.progress.done} total={task.progress.total} />)}
-        {task.outcome && row(t('task.outcome'), <Markdown text={task.outcome} />)}
+        {task.outcome &&
+          row(
+            t('task.outcome'),
+            <span className="flex min-w-0 flex-col gap-2">
+              <Markdown text={task.outcome} />
+              {revisable && !revising && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="w-fit"
+                  onClick={() => {
+                    setOutcomeText(task.outcome)
+                    setKind(task.stage_kind)
+                    setRevising(true)
+                  }}
+                >
+                  {t('task.reviseOutcome')}
+                </Button>
+              )}
+              {revisable && revising && (
+                <span className="flex flex-col gap-2">
+                  <Select
+                    value={kind}
+                    onChange={(event) => setKind(event.target.value)}
+                    aria-label={t('task.reviseState')}
+                    className="w-fit py-1"
+                  >
+                    <option value="delivered">{t('task.reviseDelivered')}</option>
+                    <option value="not_delivered">{t('task.reviseMissed')}</option>
+                    <option value="withdrawn">{t('task.reviseWithdrawn')}</option>
+                  </Select>
+                  <Textarea
+                    value={outcomeText}
+                    onChange={(event) => setOutcomeText(event.target.value)}
+                    rows={3}
+                    aria-label={t('task.outcome')}
+                  />
+                  <span className="flex items-center gap-2">
+                    <Button size="sm" variant="primary" onClick={() => revise.mutate()} disabled={revise.isPending}>
+                      {t('common.save')}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setRevising(false)}>
+                      {t('common.cancel')}
+                    </Button>
+                  </span>
+                  <ErrorNote>{revise.error ? String(revise.error) : null}</ErrorNote>
+                </span>
+              )}
+            </span>,
+          )}
       </dl>
       <ErrorNote>{assign.error ? String(assign.error) : null}</ErrorNote>
       <div className="px-4 pb-3">

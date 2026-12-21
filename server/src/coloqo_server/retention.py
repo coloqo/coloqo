@@ -1,14 +1,17 @@
-"""Quiet work: idle free Topics close, quiet tasks are noticed (decisions 0021, 0030, 0032).
+"""Quiet work: idle free Topics close, quiet tasks are noticed, unbound uploads are dropped
+(decisions 0021, 0030, 0032, 0042).
 
 Topics are no longer deleted by time (decision 0030).
 """
 
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from coloqo_server.api.files import _path
 from coloqo_server.api.teams import online
 from coloqo_server.api.topics import assistants_by_id, ref, topic_head
 from coloqo_server.events import add_event
@@ -17,6 +20,7 @@ from coloqo_server.models import (
     Area,
     Assistant,
     Category,
+    File,
     Message,
     MessageKind,
     Stage,
@@ -29,6 +33,9 @@ from coloqo_server.models import (
 from coloqo_server.settings import Settings
 
 IDLE_OUTCOME = "Closed for inactivity: no Messages for {days} days."
+
+UNBOUND_FILE_DAYS = 1
+"""How long an upload nobody bound survives; binding follows the upload at once."""
 
 
 async def _head(db: AsyncSession, topic: Topic, moment: datetime) -> dict:
@@ -248,8 +255,42 @@ async def notice_quiet_tasks(db: AsyncSession, moment: datetime) -> set[int]:
     return recipients
 
 
+async def drop_unbound_files(db: AsyncSession, settings: Settings, moment: datetime) -> list[Path]:
+    """Delete uploads bound to no task, Topic or Message (decision 0042).
+
+    A staging upload is the leftover of a refused ``create_task`` or ``edit_task``: the plugin
+    uploads first, and the task operation may then fail. Such a file is invisible to everyone
+    but its uploader and eats the Team's storage, so the life cycle drops it, content included.
+
+    Args:
+        db: Database session.
+        settings: Instance settings.
+        moment: Now.
+
+    Returns:
+        Paths of the dropped files' content, to unlink after the commit.
+    """
+    files = list(
+        await db.scalars(
+            select(File)
+            .where(
+                File.topic_id.is_(None),
+                File.task_id.is_(None),
+                File.message_id.is_(None),
+                File.created_at < moment - timedelta(days=UNBOUND_FILE_DAYS),
+            )
+            .with_for_update(skip_locked=True)
+        )
+    )
+    paths = [_path(Path(settings.files_dir), file, file.team_id) for file in files]
+    for file in files:
+        await db.delete(file)
+    return paths
+
+
 async def tend(db: AsyncSession, settings: Settings, moment: datetime) -> set[int]:
-    """Run the life cycle once: warn and close idle free Topics, notice quiet tasks.
+    """Run the life cycle once: warn and close idle free Topics, notice quiet tasks, drop
+    unbound uploads.
 
     Args:
         db: Database session.
@@ -262,5 +303,8 @@ async def tend(db: AsyncSession, settings: Settings, moment: datetime) -> set[in
     recipients = await warn_idle(db, settings, moment)
     recipients |= await close_idle(db, settings, moment)
     recipients |= await notice_quiet_tasks(db, moment)
+    dropped = await drop_unbound_files(db, settings, moment)
     await db.commit()
+    for path in dropped:
+        path.unlink(missing_ok=True)
     return recipients

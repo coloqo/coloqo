@@ -819,6 +819,8 @@ function Files({
                 >
                   {t('files.inMessage', { number: file.message_number })}
                 </a>
+              ) : file.task_file ? (
+                t('files.ofTask')
               ) : (
                 t('files.notAttached')
               )}
@@ -1048,6 +1050,7 @@ export function TaskPage({ me, tab = 'topic' }: { me: Me; tab?: 'topic' | 'data'
   const number = Number(params.number)
   const task = useTask(slug, number)
   const team = useTeam(slug)
+  const [view, setView] = useState<'messages' | 'timeline' | 'files'>('messages')
   if (task.isPending) return <Page><Loading /></Page>
   if (task.error || !task.data) {
     return (
@@ -1102,7 +1105,52 @@ export function TaskPage({ me, tab = 'topic' }: { me: Me; tab?: 'topic' | 'data'
           </Card>
         </div>
       ) : (
-        <Notice>{t('task.noTopic')}</Notice>
+        // Before the Topic opens the toggle is still here: the task's own files and history
+        // are readable without a conversation (decision 0042).
+        <Card className="flex flex-1 flex-col">
+          <CardHeader
+            title={
+              view === 'timeline'
+                ? t('task.timeline')
+                : view === 'files'
+                  ? t('topic.viewFiles')
+                  : t('topic.messages', { count: 0 })
+            }
+          >
+            <div className="inline-flex rounded-md border border-stone-300 p-0.5 dark:border-stone-700" role="group" aria-label={t('topic.view')}>
+              {(['messages', 'timeline', 'files'] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={view === option}
+                  onClick={() => setView(option)}
+                  className={`rounded px-2.5 py-1 text-sm ${
+                    view === option
+                      ? 'bg-amber-50 font-medium text-amber-900 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-100 dark:ring-amber-800/50'
+                      : 'text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-800'
+                  }`}
+                >
+                  {option === 'messages'
+                    ? t('topic.viewMessages')
+                    : option === 'timeline'
+                      ? t('topic.viewTimeline')
+                      : t('topic.viewFiles')}
+                </button>
+              ))}
+            </div>
+          </CardHeader>
+          {view === 'files' ? (
+            <Files files={data.files ?? []} team={data.team} onJump={() => {}} bare />
+          ) : view === 'timeline' ? (
+            <ol className="flex flex-col rounded-b-lg bg-stone-100 px-3 py-3 sm:px-4 dark:bg-stone-950/70">
+              {data.timeline.map((entry, index) => (
+                <TimelineLine key={index} entry={entry} />
+              ))}
+            </ol>
+          ) : (
+            <Notice>{t('task.noTopic')}</Notice>
+          )}
+        </Card>
       )}
     </Page>
   )

@@ -84,6 +84,8 @@ The session start brings Coloqo's rules from the server; they win over this list
 ## Files
 
 - `post_message(..., attach=["path/to/file"])` uploads and attaches local files.
+- `create_task(..., attach=["path/to/file"])` and `edit_task(..., attach=[...])` bind local
+  files to the task itself: its assignee gets them before anyone takes it.
 - `download_file("3", path?)` fetches `[file 3: name]`; `files=[3]` attaches one already uploaded.
 - Files are not secret: never share credentials, keys, tokens or personal data.
 
